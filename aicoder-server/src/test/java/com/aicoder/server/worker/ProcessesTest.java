@@ -88,6 +88,11 @@ class ProcessesTest {
         Processes.killTree(handle);
 
         assertThat(parent.waitFor(10, TimeUnit.SECONDS)).isTrue();
+        // killed, but listed until init has collected it: give it a moment
+        long gone = System.nanoTime() + Duration.ofSeconds(10).toNanos();
+        while (ProcessHandle.of(childPid).isPresent() && System.nanoTime() < gone) {
+            Thread.sleep(20);
+        }
         assertThat(ProcessHandle.of(childPid)).isEmpty();
     }
 }
