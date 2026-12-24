@@ -25,6 +25,38 @@ jobs:
       - name: Run tests
         run: pytest
 
+      # W6 / H17: the no-key regression — every judge against known states, then
+      # the 32 tasks with the scripted model (no API key, no network): the
+      # reference solutions must all pass, the false completions must all fail.
+      - name: Benchmark without a key (judge self-test + scripted regression)
+        run: |
+          python -m aicoder benchmark --selftest
+          python -m aicoder benchmark --script --jobs 4 --expect pass
+          python -m aicoder benchmark --script --claim --jobs 4 --expect fail
+
+  # W7 / H19–H20: the Java task service — fake workers, the real Python CLI
+  # (scripted model, no key), and a real service process that is killed and
+  # restarted on the same database.
+  server:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Install aicoder (the workers run python -m aicoder exec)
+        run: pip install -e .
+
+      - name: Test the service
+        run: mvn -B -f aicoder-server/pom.xml test
+
   # v1.6.1 gate: core recovery/verification/checkpoint tests
   tests-core-v16x:
     runs-on: ubuntu-latest
