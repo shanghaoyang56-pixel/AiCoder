@@ -13,7 +13,7 @@ from ..coders.touched_files import TouchedFiles
 from ..context.packer import _message_tokens, compact_messages, is_tool_result
 from ..context.policies import get_context_budget_for_mode
 from ..context.working_set import WorkingSet, call_relevance
-from ..exceptions import LLMError, RunCancelled
+from ..exceptions import LLMError, RunCancelled, is_retryable_llm_error
 from ..harness.budget import stall_action, stall_fingerprint
 from ..harness.completion import (
     BUDGET_DIMENSIONS,
@@ -280,7 +280,7 @@ def _call_llm(coder, messages: list[dict]) -> str:
                     io.print_assistant_output(text)
             break
         except Exception as err:
-            if attempt < 2:
+            if attempt < 2 and is_retryable_llm_error(err):
                 delay = 2 ** attempt
                 io.tool_warning(
                     f"LLM error [{coder.main_model.name}] "
@@ -458,6 +458,24 @@ def model_node(state: AgentGraphState) -> dict[str, Any]:
     return _model_node_fallback(state, coder, messages, has_finalize)
 
 
+#: Sent after a reply the output limit cut off.
+CONTINUE_NUDGE = (
+    "Your reply was cut off at the output limit. If you were answering, continue exactly where "
+    "it stopped, without repeating anything. If you were calling a tool, make the whole call "
+    "again with less content."
+)
+_NOTHING_BEFORE_CUT = "(cut off before any text)"
+
+
+def _join_cut_off(messages: list[dict], text: str) -> tuple[list[dict], str]:
+    """When *text* continues a cut-off reply, the two as one: the messages
+    without the half and its reminder, and the whole text."""
+    if len(messages) < 2 or messages[-1].get("content") != CONTINUE_NUDGE:
+        return messages, text
+    half = messages[-2].get("content") or ""
+    return messages[:-2], text if half == _NOTHING_BEFORE_CUT else half + text
+
+
 def _model_node_via_runner(state, coder, messages, runner, has_finalize) -> dict[str, Any]:
     """model_node logic using the runner delegation path."""
     io = coder.io
@@ -480,10 +498,16 @@ def _model_node_via_runner(state, coder, messages, runner, has_finalize) -> dict
             entry["tool_call_id"] = f"tc_{iteration}_{idx}"  # never just tc_N: the next round would repeat it
         pending.append(entry)
 
+    # A call with broken arguments is answered like any other, under its own
+    # id. Its arguments go back as {}: providers reject invalid JSON there.
+    failed_calls = [
+        {"name": fo.tool_name, "params": {}, "tool_call_id": fo.meta["tool_call_id"]}
+        for fo in step_result.failed_observations if fo.meta.get("tool_call_id")
+    ]
     assistant_tool_message = None
-    if pending:
+    if pending or failed_calls:
         tool_calls = []
-        for tc in pending:
+        for tc in pending + failed_calls:
             tool_calls.append({
                 "id": tc["tool_call_id"],
                 "type": "function",
@@ -508,7 +532,10 @@ def _model_node_via_runner(state, coder, messages, runner, has_finalize) -> dict
             "error": fo.error,
             "rejected": False,
             "params": {},
+            "error_type": fo.meta.get("error_type", ""),
         }
+        if fo.meta.get("tool_call_id"):
+            obs_entry["tool_call_id"] = fo.meta["tool_call_id"]
         failed_obs.append(obs_entry)
         coder.cur_messages.append(fo.to_message())
 
@@ -516,35 +543,71 @@ def _model_node_via_runner(state, coder, messages, runner, has_finalize) -> dict
     if failed_obs and step_result.step and runner.step_store:
         step = step_result.step
         if step.status == "parsed":
-            first_fo = step_result.failed_observations[0]
-            tool_meta = {
-                "success": False,
-                "rejected": False,
-                "tool_name": first_fo.tool_name,
-            }
-            if first_fo.error:
-                tool_meta["error"] = first_fo.error
-            runner._update_step_after_tool(
-                step,
-                observation=first_fo.error or first_fo.output or "",
-                tool_meta=tool_meta,
-                tool_error=True,
-            )
+            for fo in step_result.failed_observations:
+                call_id = fo.meta.get("tool_call_id", "")
+                tool_meta = {
+                    "success": False,
+                    "rejected": False,
+                    "tool_name": fo.tool_name,
+                    "error_type": fo.meta.get("error_type", ""),
+                }
+                if fo.error:
+                    tool_meta["error"] = fo.error
+                runner._update_step_after_tool(
+                    step,
+                    observation=fo.error or fo.output or "",
+                    tool_meta=tool_meta,
+                    tool_error=True,
+                    tool_call_id=call_id,
+                )
+                if call_id:  # what the history is rebuilt from
+                    step.tool_calls.append({
+                        "tool_call_id": call_id, "tool_name": fo.tool_name, "arguments": {},
+                    })
+                    step.tool_results.append({
+                        "tool_call_id": call_id, "tool_name": fo.tool_name, "success": False,
+                        "content": fo.error, "is_error": True, "rejected": False,
+                    })
 
     if not step_result.tool_calls and not step_result.failed_observations:
+        cut_off = step_result.truncated
         if has_finalize:
-            io.finalize_streaming(response_text)
+            if cut_off:
+                io.finalize_streaming(response_text, is_intermediate=True)
+            else:
+                io.finalize_streaming(response_text)
 
         if iteration == 0:
             coder.cur_messages.append(dict(role="user", content=state.get("user_input", "")))
-        coder.cur_messages.append(dict(role="assistant", content=response_text))
+        before = messages[-2].get("content") if len(messages) >= 2 else None
+        messages, whole_text = _join_cut_off(messages, response_text)
+        if before and coder.cur_messages and coder.cur_messages[-1].get("content") == before \
+                and whole_text != response_text:
+            coder.cur_messages.pop()  # the half, now part of the whole
+        if cut_off:
+            whole_text = whole_text or _NOTHING_BEFORE_CUT
+        reply = dict(role="assistant", content=whole_text)
+        coder.cur_messages.append(dict(reply))
 
+        if cut_off:
+            # Not an answer yet (and no evidence the model is done).
+            io.tool_warning("The reply was cut off at the output limit — asking the model to continue.")
+            return {
+                "phase": "acting",
+                "messages": messages + [reply, dict(role="user", content=CONTINUE_NUDGE)],
+                "pending_tool_calls": [],
+                "loop_count": new_loop,
+                "model_finished": False,
+                "model_continues": True,
+                "round_decisions": [],
+            }
         return {
             "phase": "summarizing",
-            "messages": messages + [dict(role="assistant", content=response_text)],
+            "messages": messages + [reply],
             "pending_tool_calls": [],
             "loop_count": new_loop,
             "model_finished": True,
+            "model_continues": False,
         }
 
     if has_finalize:
@@ -562,7 +625,10 @@ def _model_node_via_runner(state, coder, messages, runner, has_finalize) -> dict
         "pending_tool_calls": pending,
         "loop_count": new_loop,
         "model_finished": False,
+        "model_continues": not pending,  # only broken calls: they go back to the model
     }
+    if not pending:
+        result["round_decisions"] = []  # the last round's hints were already given
     if failed_obs:
         result["tool_observations"] = list(state.get("tool_observations", [])) + failed_obs
     return result
@@ -2175,6 +2241,9 @@ def route_after_model(state: AgentGraphState) -> str:
 
     if pending and loop <= max_loops:
         return "tools"
+
+    if state.get("model_continues") and not pending:
+        return "observe"
 
     # No pending tools — apply mode-specific completion rule
     if should_finish_for_mode(state):

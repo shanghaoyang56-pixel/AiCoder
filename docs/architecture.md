@@ -64,6 +64,7 @@ flowchart TD
     PC -->|"接续中断的任务<br/>resume_round"| P
     M -->|"有工具调用"| PT["parse_tool_calls"]
     M -->|"没有工具调用 / 到达上限"| J
+    M -->|"回复被截断 / 只有参数残缺的调用"| O
     PT --> P["permission<br/>按模式与审批设置逐个判定"]
     P -->|"有获准的"| X["execute_tool<br/>先写 op_started，再执行，再写结果与检查点"]
     P -->|"全被拒绝"| J

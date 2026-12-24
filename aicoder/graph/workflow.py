@@ -60,7 +60,8 @@ def build_agent_graph(checkpointer=None):
     # (W2 / H06); only its verdict reaches summarize, which just outputs
     # and archives.
     #
-    #   model: tools, or judge when the model stopped / hit a limit
+    #   model: tools, or judge when the model stopped / hit a limit; straight
+    #          to observe when nothing can run but the model is not done
     #   permission: execute, or judge when nothing was approved
     #   verify: observe, or judge when recovery says halt
     #   observe: model, or judge when the loop budget / error limit is hit
@@ -71,6 +72,7 @@ def build_agent_graph(checkpointer=None):
         route_after_model,
         {
             "tools": "parse_tool_calls",
+            "observe": "observe_tool_result",
             "finish": "judge",
         },
     )

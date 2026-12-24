@@ -10,17 +10,19 @@ Safety scope (deliberate for v1):
     their tool calls never need approval, so they can run unattended
   - act-mode subagents are future work: an unattended agent that edits
     files needs an explicit auto-approval policy decision
-  - timeouts abandon the wait (threads cannot be force-killed in Python);
-    the result slot is marked timed_out
+  - at the time limit the wait ends and the subagents still running are told
+    to stop: threads cannot be force-killed in Python, so each one ends at its
+    next safe point (before a model call or a tool), like a cancelled run
 """
 from __future__ import annotations
 
 import json
 import os
+import threading
 import uuid
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, wait
 
-SUBAGENT_TIMEOUT_S = 300
+SUBAGENT_TIMEOUT_S = 300  # for all the tasks of one call together
 MAX_PARALLEL_SUBAGENTS = 3
 MAX_ANSWER_CHARS = 2000
 
@@ -28,8 +30,18 @@ MAX_ANSWER_CHARS = 2000
 class SilentIO:
     """Duck-typed IO that captures instead of printing. Never confirms."""
 
-    def __init__(self):
+    def __init__(self, stop: threading.Event | None = None):
         self.captured: list[str] = []
+        self._stop = stop or threading.Event()
+
+    @property
+    def cancel_requested(self) -> bool:
+        """Read by the graph at every safe point."""
+        return self._stop.is_set()
+
+    @cancel_requested.setter
+    def cancel_requested(self, _value: bool) -> None:
+        """A run clears this when it starts; a stop from the parent stays."""
 
     def tool_output(self, message="", bold=False):
         text = str(message)
@@ -88,13 +100,16 @@ def parse_tasks(raw) -> list[dict]:
     return tasks
 
 
+_worker = threading.local()  # .stop: the Event that ends this thread's subagent
+
+
 def run_subagent(parent_coder, task: str, mode: str = "sniff") -> dict:
     """Run one read-only subagent turn; returns answer + stats + log tail."""
     from .coders.base_coder import Coder
     from .io import InputOutput  # noqa: F401  (documented alternative base)
 
     sub_id = f"sub-{uuid.uuid4().hex[:10]}"
-    silent = SilentIO()
+    silent = SilentIO(getattr(_worker, "stop", None))
     sub = Coder.create(
         main_model=parent_coder.main_model,
         io=silent,
@@ -138,19 +153,32 @@ def run_subagent(parent_coder, task: str, mode: str = "sniff") -> dict:
 
 
 def run_subagents_parallel(parent_coder, tasks: list[dict]) -> list[dict]:
-    """Run subagent tasks in parallel (bounded); preserves input order."""
-    results: list[dict] = [None] * len(tasks)  # type: ignore[list-item]
+    """Run subagent tasks in parallel (bounded); preserves input order.
 
-    with ThreadPoolExecutor(max_workers=MAX_PARALLEL_SUBAGENTS) as pool:
-        futures = {
-            pool.submit(run_subagent, parent_coder, t["task"], t["mode"]): i
-            for i, t in enumerate(tasks)
-        }
-        for future, idx in futures.items():
-            try:
-                results[idx] = future.result(timeout=SUBAGENT_TIMEOUT_S)
-            except TimeoutError:
-                results[idx] = {"error": "timed out", "task": tasks[idx]["task"]}
-            except Exception as exc:
-                results[idx] = {"error": f"{type(exc).__name__}: {exc}"}
+    Returns after SUBAGENT_TIMEOUT_S at the latest.
+    """
+    stop = threading.Event()
+
+    def work(task: dict) -> dict:
+        _worker.stop = stop
+        return run_subagent(parent_coder, task["task"], task["mode"])
+
+    pool = ThreadPoolExecutor(max_workers=MAX_PARALLEL_SUBAGENTS)
+    try:
+        futures = [pool.submit(work, task) for task in tasks]
+        done, _ = wait(futures, timeout=SUBAGENT_TIMEOUT_S)
+    finally:
+        # Never wait here (``with`` would): that is what made the limit void.
+        stop.set()
+        pool.shutdown(wait=False, cancel_futures=True)
+
+    results: list[dict] = []
+    for task, future in zip(tasks, futures):
+        if future not in done:
+            results.append({"error": "timed out", "task": task["task"]})
+        elif future.exception() is not None:
+            exc = future.exception()
+            results.append({"error": f"{type(exc).__name__}: {exc}"})
+        else:
+            results.append(future.result())
     return results

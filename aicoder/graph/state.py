@@ -129,6 +129,9 @@ class AgentGraphState(TypedDict, total=False):
     required_checks: list[str]
     # W2 / H06: exit facts the completion judge reads at every loop exit.
     model_finished: bool
+    # The reply holds no runnable call yet is not an answer either: it was cut off,
+    # or its tool arguments were broken. The model is called again.
+    model_continues: bool
     nudges_used: int
     halt_requested: bool
     completion: dict[str, Any]   # CompletionVerdict.to_dict()

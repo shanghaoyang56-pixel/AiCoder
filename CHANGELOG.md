@@ -741,6 +741,22 @@ layer enforces; the model is never its own permission administrator.
   only with flags known to just read (`shell_policy.py`); any other flag, and
   quoted or expanding arguments, needs approval in act mode and is denied in
   the read-only modes
+- **A reply cut off at the output limit counted as finished.** `finish_reason`
+  was never read. The model is now asked to continue, and the parts are joined
+- **Broken tool arguments ran, or ended the run.** Cut-off JSON was passed on as
+  the value of a tool's only required parameter (`run_shell` got it as the
+  command); for other tools the run went straight to the judge. The call is now
+  answered with an error under its own id and the model goes on
+- **`read_file` refused the third read of a file, whatever the lines**, so a file
+  over 1000 lines could not be read to its end. Repeats are noted, not refused
+- **`edit_file` could change a file that was not named.** When the text was not
+  in the given file it edited another chat file that had it, past the permission
+  check. It now fails and names that file
+- **The subagent time limit did nothing**: the call still waited for every
+  thread, and the executor cut it off at 60 s anyway. It now returns at the limit
+  (300 s for all tasks of a call) and tells the remaining subagents to stop
+- **Streams did not ask for token usage** (`stream_options.include_usage`), and
+  requests refused with a 4xx (bad key, no balance) were sent three times
 
 **What the first Linux run found** (CI on the pushed tree, 2026-12-24: 9
 failures, 2272 passed — none of it reachable from the Windows machine the

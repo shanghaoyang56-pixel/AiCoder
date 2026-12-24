@@ -8,7 +8,8 @@ from __future__ import annotations
 import time
 from typing import TYPE_CHECKING
 
-from aicoder.exceptions import LLMError
+from aicoder.exceptions import LLMError, is_retryable_llm_error
+from aicoder.observability.usage import is_cut_off
 from aicoder.parsers.cot_xml_tool_parser import CotXmlToolParser
 from aicoder.parsers.base import ParserEvent
 from aicoder.runners.base_agent_runner import BaseAgentRunner, StepResult
@@ -109,7 +110,10 @@ class CotAgentRunner(BaseAgentRunner):
             clean_text=clean_text,
             raw_response=response_text,
             step=step,
+            truncated=is_cut_off(self._last_finish_reason),
         )
+
+    _last_finish_reason: str | None = None
 
     def _call_llm(self, messages: list[dict]) -> str:
         """Call the LLM with retry, mirroring graph/nodes._call_llm."""
@@ -127,12 +131,26 @@ class CotAgentRunner(BaseAgentRunner):
         start = time.monotonic()
         for attempt in range(3):
             stats.attempts = attempt + 1
+            self._last_finish_reason = None
+            usage = None
             try:
                 if self.coder.stream:
                     resp = self.model.send_completion(messages, stream=True)
                     chunks: list[str] = []
-                    last_chunk = None
                     for chunk in resp:
+                        # Usage comes with the last chunks, on one of its own
+                        # with some providers
+                        reported = extract_usage(chunk)
+                        if reported is not None:
+                            usage = reported
+                            stats.cache_read_tokens, stats.cache_write_tokens = (
+                                extract_cache_usage(chunk)
+                            )
+                        if chunk.choices:
+                            self._last_finish_reason = (
+                                getattr(chunk.choices[0], "finish_reason", None)
+                                or self._last_finish_reason
+                            )
                         if chunk.choices and chunk.choices[0].delta:
                             delta = chunk.choices[0].delta
                             c = getattr(delta, "content", None)
@@ -142,21 +160,14 @@ class CotAgentRunner(BaseAgentRunner):
                             reasoning = getattr(delta, "reasoning_content", None)
                             if reasoning:
                                 io.print_streaming(reasoning)
-                        last_chunk = chunk
                     text = "".join(chunks)
-                    # Some providers attach usage to the final stream chunk
-                    usage = extract_usage(last_chunk)
-                    if last_chunk is not None:
-                        stats.cache_read_tokens, stats.cache_write_tokens = (
-                            extract_cache_usage(last_chunk)
-                        )
                 else:
                     text = self.model.simple_send(messages) or ""
                     if text:
                         io.print_assistant_output(text)
                 break
             except Exception as err:
-                if attempt < 2:
+                if attempt < 2 and is_retryable_llm_error(err):
                     delay = 2 ** attempt
                     io.tool_warning(
                         f"LLM error [{self.model.name}] "

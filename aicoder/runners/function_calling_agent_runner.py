@@ -9,7 +9,8 @@ import json
 import time
 from typing import TYPE_CHECKING, Any
 
-from aicoder.exceptions import LLMError
+from aicoder.exceptions import LLMError, is_retryable_llm_error
+from aicoder.observability.usage import is_cut_off
 from aicoder.parsers.function_call_parser import FunctionCallParser
 from aicoder.runners.base_agent_runner import BaseAgentRunner, StepResult
 from aicoder.tool_schema_builder import ToolSchemaBuilder
@@ -61,6 +62,8 @@ class FunctionCallingAgentRunner(BaseAgentRunner):
             raise
         self._record_model_call(iteration)
 
+        truncated = is_cut_off(self._last_finish_reason)
+
         # Parse response
         parser_events = self._parser.parse_response(content, raw_tool_calls)
 
@@ -86,7 +89,7 @@ class FunctionCallingAgentRunner(BaseAgentRunner):
             queue = raw_ids_by_name.get(action_name)
             if queue:
                 return queue.pop(0)
-            return f"{step.id}_{len(tool_calls) - 1}"
+            return f"{step.id}_x{len(tool_calls) + len(failed_observations)}"
 
         for evt in parser_events:
             if evt.kind == "action" and evt.action_name:
@@ -95,16 +98,26 @@ class FunctionCallingAgentRunner(BaseAgentRunner):
                     tool_calls.append(ToolCall(name=evt.action_name, params=params))
                     tool_call_ids.append(_next_id(evt.action_name))
                 else:
-                    params, norm_error = self._normalize_tool_params(
-                        evt.action_input, evt.action_name,
-                    )
-                    if norm_error:
-                        failed_observations.append(
-                            ToolResult.fail(evt.action_name, norm_error),
+                    if truncated:
+                        params, norm_error = None, (
+                            "Invalid params: the reply was cut off at the output limit in the "
+                            "middle of these arguments. The call was not run. Send it again with "
+                            "less content, e.g. write a large file in several smaller edits."
                         )
                     else:
+                        params, norm_error = self._normalize_tool_params(
+                            evt.action_input, evt.action_name,
+                        )
+                    # taken either way, or the next call of this tool gets this id
+                    call_id = _next_id(evt.action_name)
+                    if norm_error:
+                        failed_observations.append(ToolResult.fail(
+                            evt.action_name, norm_error,
+                            meta={"error_type": "invalid_params", "tool_call_id": call_id},
+                        ))
+                    else:
                         tool_calls.append(ToolCall(name=evt.action_name, params=params))
-                        tool_call_ids.append(_next_id(evt.action_name))
+                        tool_call_ids.append(call_id)
             elif evt.kind == "text":
                 thought = evt.text
             elif evt.kind == "final":
@@ -126,10 +139,16 @@ class FunctionCallingAgentRunner(BaseAgentRunner):
             )
             for extra_tc, extra_id in zip(tool_calls[1:], tool_call_ids[1:]):
                 self.step_store.record_tool_call(step, extra_tc.name, dict(extra_tc.params), extra_id)
+        elif failed_observations:
+            # Not an answer: the model gets the errors back and goes on.
+            self._update_step_after_parse(step, thought=thought)
         else:
             final_answer = clean_text.strip()
             self._update_step_after_parse(step, thought=thought)
             self._finalize_step(step, final_answer=final_answer)
+
+        for failed in failed_observations:
+            self.step_store.record_tool_call(step, failed.tool_name, {}, failed.meta["tool_call_id"])
 
         return StepResult(
             thought=thought,
@@ -140,6 +159,7 @@ class FunctionCallingAgentRunner(BaseAgentRunner):
             clean_text=clean_text,
             raw_response=content or "",
             step=step,
+            truncated=truncated,
         )
 
     def _call_llm_with_tools(
@@ -170,6 +190,7 @@ class FunctionCallingAgentRunner(BaseAgentRunner):
             try:
                 self._last_usage = None
                 self._last_cache_usage = (0, 0)
+                self._last_finish_reason = None
                 kwargs: dict[str, Any] = {
                     "model": self.model.backend_model,
                     "messages": apply_cache_control(messages, self.model.backend_model),
@@ -179,12 +200,15 @@ class FunctionCallingAgentRunner(BaseAgentRunner):
                 }
                 if tools:
                     kwargs["tools"] = tools
+                if kwargs["stream"]:  # without it a stream reports no token usage at all
+                    kwargs["stream_options"] = {"include_usage": True}
 
                 if self.coder.stream:
                     content, raw_tool_calls = self._stream_completion(kwargs, io)
                 else:
                     response = self._completion(kwargs)
                     self._absorb_usage(response)
+                    self._last_finish_reason = getattr(response.choices[0], "finish_reason", None)
                     message = response.choices[0].message
                     content = message.content or ""
                     raw_tool_calls = None
@@ -209,8 +233,11 @@ class FunctionCallingAgentRunner(BaseAgentRunner):
                     # Provider stream carried no usage — estimate from the
                     # request/response sizes (flagged estimated in the event)
                     from ..observability.usage import estimate_usage
+                    called = "".join(
+                        str(tc["function"].get("arguments") or "") for tc in raw_tool_calls or []
+                    )
                     stats.input_tokens, stats.output_tokens = estimate_usage(
-                        messages, content or ""
+                        messages, (content or "") + called
                     )
                     stats.estimated = True
                 stats.cache_read_tokens, stats.cache_write_tokens = self._last_cache_usage
@@ -225,7 +252,7 @@ class FunctionCallingAgentRunner(BaseAgentRunner):
                 return content, raw_tool_calls
 
             except Exception as err:
-                if attempt < 2:
+                if attempt < 2 and is_retryable_llm_error(err):
                     delay = 2 ** attempt
                     io.tool_warning(
                         f"LLM error [{self.model.name}] "
@@ -243,6 +270,7 @@ class FunctionCallingAgentRunner(BaseAgentRunner):
     # Per-call usage scratch (reset before each attempt)
     _last_usage: tuple[int, int] | None = None
     _last_cache_usage: tuple[int, int] = (0, 0)
+    _last_finish_reason: str | None = None
 
     def _completion(self, kwargs: dict[str, Any]) -> Any:
         """The provider call: ``litellm.completion``, unless the model answers
@@ -268,7 +296,7 @@ class FunctionCallingAgentRunner(BaseAgentRunner):
         usage = extract_usage(chunk)
         if usage is not None:
             self._last_usage = usage
-        self._last_cache_usage = extract_cache_usage(chunk)
+            self._last_cache_usage = extract_cache_usage(chunk)
 
     def _stream_completion(
         self, kwargs: dict[str, Any], io: Any
@@ -288,6 +316,9 @@ class FunctionCallingAgentRunner(BaseAgentRunner):
             choices = getattr(chunk, "choices", None)
             if not choices:
                 continue
+            self._last_finish_reason = (
+                getattr(choices[0], "finish_reason", None) or self._last_finish_reason
+            )
             delta = getattr(choices[0], "delta", None)
             if delta is None:
                 continue
@@ -334,15 +365,25 @@ class FunctionCallingAgentRunner(BaseAgentRunner):
 
         Rules:
         1. Already dict → use as-is
-        2. str + single required param → auto-wrap {param_name: str}
-        3. str → try json.loads; if dict, use it
-        4. Other types → attempt safe conversion
-        5. Fail → return (None, error_message)
+        2. str that opens a JSON object but does not parse → broken, an error:
+           wrapped as a value it would run as a command or a path
+        3. str + single required param → auto-wrap {param_name: str}
+        4. str → try json.loads; if dict, use it
+        5. Other types → attempt safe conversion
+        6. Fail → return (None, error_message)
         """
         if isinstance(action_input, dict):
             return action_input, None
 
         if isinstance(action_input, str):
+            if action_input.lstrip().startswith("{"):
+                try:
+                    json.loads(action_input)
+                except (json.JSONDecodeError, ValueError):
+                    return None, (
+                        "Invalid params: tool arguments could not be normalized to a dict — "
+                        "they are not valid JSON. The call was not run; send it again."
+                    )
             spec = self.tool_registry.get(tool_name)
             if spec:
                 required = spec.required_params()

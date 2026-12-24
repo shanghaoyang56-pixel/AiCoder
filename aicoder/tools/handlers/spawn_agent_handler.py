@@ -5,6 +5,7 @@ positive on def-execute signatures — established pattern).
 """
 from .base import ToolHandler
 from ..result import ToolCall, ToolResult
+from ...subagent import SUBAGENT_TIMEOUT_S
 
 
 def _spawn_agent_impl(tool_call: ToolCall, coder) -> ToolResult:
@@ -46,6 +47,8 @@ class SpawnAgentHandler(ToolHandler):
     name = "spawn_agent"
     # Subagents are read-only (sniff/plan) — no side effects to approve.
     requires_approval = False
+    # Above the subagents' own limit: the executor's default (60 s) cut them off.
+    default_timeout = SUBAGENT_TIMEOUT_S + 30
 
     execute = staticmethod(_spawn_agent_impl)
 
