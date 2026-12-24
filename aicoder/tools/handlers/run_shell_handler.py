@@ -9,7 +9,7 @@ ToolHandler contract while avoiding the false positive.
 import shlex, subprocess, time, os, re, sys
 from .base import ToolHandler
 from ..result import ToolCall, ToolResult, unknown_scope_effect
-from ..shell_session import ShellSession, run_session_command
+from ..shell_session import CommandCancelled, ShellSession, run_session_command
 from ...shell_policy import BLOCKED_PATTERNS, DANGEROUS_PATTERNS, RiskLevel, assess
 
 # ── 超时常量 ──
@@ -31,7 +31,8 @@ LONG_RUNNING_PATTERNS = [
     r'\b(npm|pnpm|yarn|bun)\s+(install|ci|build|test|run)\b',
     r'\b(pip|pip3|uv)\s+install\b',
     r'\b(poetry|pipenv)\s+install\b',
-    r'\b(cargo|go|mvn|gradle|gradlew)\s+(build|test|check|install)\b',
+    # flags may come first: mvn -B -f server/pom.xml test
+    r'\b(cargo|go|mvn|mvnw|gradle|gradlew)(\.cmd|\.bat)?\s[^;&|\n]*\b(build|test|check|install|verify|package|compile)\b',
     r'\b(make|cmake|ctest)\b',
     r'\b(pytest|tox|nox|jest|vitest|mocha)\b',
     r'\b(docker|podman)\s+build\b',
@@ -102,13 +103,7 @@ def _run_shell_impl(tool_call: ToolCall, coder) -> ToolResult:
                 return ToolResult.create_rejected("run_shell")
 
     # ── 超时决策 ──
-    timeout = LONG_RUNNING_TIMEOUT if RunShellHandler._is_long_running(command) else DEFAULT_TIMEOUT
-    timeout_str = tool_call.get("timeout", "")
-    if timeout_str:
-        try:
-            timeout = min(float(timeout_str), MAX_HARD_TIMEOUT)
-        except ValueError:
-            pass
+    timeout = RunShellHandler._time_limit(command, tool_call.get("timeout", ""))
 
     # ── 执行（持久会话：cwd 跨命令保持，复合命令/管道可用）──
     session = getattr(coder, "_shell_session", None)
@@ -128,7 +123,10 @@ def _run_shell_impl(tool_call: ToolCall, coder) -> ToolResult:
 
     start_time = time.time()
     try:
-        result = run_session_command(session, command, timeout, coder.root)
+        result = run_session_command(
+            session, command, timeout, coder.root,
+            should_stop=lambda: getattr(coder.io, "cancel_requested", False) is True,
+        )
         fault_point("w5_after_shell")
         elapsed = time.time() - start_time
     except subprocess.TimeoutExpired as e:
@@ -139,15 +137,20 @@ def _run_shell_impl(tool_call: ToolCall, coder) -> ToolResult:
         if e.stderr:
             partial += "\n" + (e.stderr[:1000] if isinstance(e.stderr, str) else e.stderr[:1000].decode("utf-8", errors="ignore"))
         msg = (
-            f"Command timed out after {timeout}s (ran {elapsed:.0f}s).\n"
+            f"Command timed out after {timeout:.0f}s and was stopped, with every process it started.\n"
             f"For long-running commands, specify a higher timeout (max {MAX_HARD_TIMEOUT}s) "
             "or redirect output to a file."
         )
         if partial.strip():
             msg += f"\n\nPartial output:\n{partial}"
-        return ToolResult.fail("run_shell", msg)
+        # It ran, and may have changed files before it was stopped.
+        return ToolResult.fail("run_shell", msg, effects=_shell_effects(command, coder, level))
+    except CommandCancelled:
+        return ToolResult.fail("run_shell", "Command stopped: the run was cancelled.",
+                               effects=_shell_effects(command, coder, level))
     except Exception as e:
-        return ToolResult.fail("run_shell", f"Command execution error: {e}")
+        return ToolResult.fail("run_shell", f"Command execution error: {e}",
+                               effects=_shell_effects(command, coder, level))
 
     # ── 结果格式化（result.exit_code 已是用户命令的真实退出码）──
     output = RunShellHandler._format_output(
@@ -195,7 +198,11 @@ def _shell_effects(command: str, coder, level) -> list:
 class RunShellHandler(ToolHandler):
     name = "run_shell"
     requires_approval = True
-    default_timeout = DEFAULT_TIMEOUT
+    # The limit depends on the command and ends its whole process tree; waiting
+    # for the user's answer to a warning does not count.
+    self_timed = True
+    # A command that failed or timed out has run: never run it again unasked.
+    retryable = False
 
     # ToolHandler contract via alias — see module docstring (scanner false positive).
     execute = staticmethod(_run_shell_impl)
@@ -214,7 +221,23 @@ class RunShellHandler(ToolHandler):
         command = " ".join(str((params or {}).get("command") or "").split())
         return f"Run shell command: {command}" if command else super().description(tool_call)
 
+    def interrupt(self, coder) -> None:
+        session = getattr(coder, "_shell_session", None)
+        if isinstance(session, ShellSession):
+            session.interrupted.set()
+
     # ── 内部方法 ──
+
+    @staticmethod
+    def _time_limit(command: str, requested) -> float:
+        """Seconds the command may run: what the model asked for, else by kind."""
+        try:
+            seconds = float(requested or 0)
+        except (TypeError, ValueError):
+            seconds = 0
+        if seconds > 0:  # not nan either
+            return min(seconds, MAX_HARD_TIMEOUT)
+        return LONG_RUNNING_TIMEOUT if RunShellHandler._is_long_running(command) else DEFAULT_TIMEOUT
 
     @staticmethod
     def _clean_command(command: str) -> str:

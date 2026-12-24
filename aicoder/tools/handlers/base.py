@@ -16,6 +16,14 @@ class ToolHandler:
     """
     name: str = ""
     requires_approval: bool = True
+    # True: execute() enforces its own time limit, the executor sets none.
+    self_timed: bool = False
+    # False: a failed call is never repeated by the executor — it may already
+    # have done something.
+    retryable: bool = True
+
+    def interrupt(self, coder) -> None:
+        """Ctrl+C while execute() runs in the executor's thread: stop it."""
 
     def validate_params(self, tool_call: ToolCall) -> str:
         """验证参数完整性。返回空字符串表示通过，否则返回错误信息。"""

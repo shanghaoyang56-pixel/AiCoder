@@ -17,6 +17,19 @@ class LLMError(AiCoderError):
         super().__init__(f"[{model}] {message}")
 
 
+def is_retryable_llm_error(err: Exception) -> bool:
+    """May the same request succeed if it is simply sent again?
+
+    A 4xx answer (bad key, no balance, unknown model, malformed request) will
+    be the same next time, except for timeouts, conflicts and rate limits.  An
+    error without an HTTP status (a dropped connection) is worth a retry.
+    """
+    status = getattr(err, "status_code", None)
+    if not isinstance(status, int):
+        return True
+    return not 400 <= status < 500 or status in (408, 409, 425, 429)
+
+
 class ToolError(AiCoderError):
     """Raised for tool execution failures."""
 

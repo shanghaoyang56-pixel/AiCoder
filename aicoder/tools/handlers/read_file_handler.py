@@ -53,7 +53,7 @@ class ReadFileHandler(ToolHandler):
             return ToolResult.fail(
                 self.name,
                 f"File too large: {file_size} bytes exceeds the {MAX_READ_BYTES} byte limit. "
-                "Use start_line/end_line to read a portion, or use run_shell with head/tail."
+                "Use search_files to find the part you need, or run_shell with head/tail."
             )
 
         # 去重缓存检查（保留原始大小写，避免 Linux 上误匹配）
@@ -64,22 +64,9 @@ class ReadFileHandler(ToolHandler):
         except OSError:
             mtime = 0
 
-        if cached:
-            if cached["mtime"] == mtime:
-                cached["read_count"] += 1
-                if cached["read_count"] >= 3:
-                    return ToolResult.fail(
-                        self.name,
-                        f"[DUPLICATE READ] You have already read '{rel_path}' "
-                        f"{cached['read_count']} times. Use the information you already have."
-                    )
-                prefix = f"[File already read] '{rel_path}' was read earlier (read #{cached['read_count']}).\n\n"
-            else:
-                # 文件被修改过，清除缓存重新读取
-                del self._cache[cache_key]
-                prefix = ""
-        else:
-            prefix = ""
+        if not cached or cached["mtime"] != mtime:
+            # 首次读取，或文件被修改过
+            cached = self._cache[cache_key] = {"mtime": mtime, "ranges": set()}
 
         # 读取文件
         try:
@@ -112,6 +99,15 @@ class ReadFileHandler(ToolHandler):
         start = max(1, min(start, total_lines))
         end = max(start, min(end, total_lines))
 
+        # A repeated read is only noted, never refused: the earlier output may
+        # have been compacted away since.  Another range of the file is not a
+        # repeat.  The note carries no counter, so identical rounds keep
+        # identical results and the run's stall detection still sees them.
+        prefix = ""
+        if (start, end) in cached["ranges"]:
+            prefix = f"[Already read] These lines of '{rel_path}' were read earlier and have not changed.\n\n"
+        cached["ranges"].add((start, end))
+
         # 格式化输出（带行号）
         selected = lines[start - 1:end]
         output_lines = []
@@ -128,10 +124,6 @@ class ReadFileHandler(ToolHandler):
             result += f"Use read_file with start_line={end + 1} to continue.)"
         else:
             result += f"\n\n(File has {total_lines} lines total.)"
-
-        # 更新缓存
-        if not cached or cached.get("mtime") != mtime:
-            self._cache[cache_key] = {"read_count": 1, "mtime": mtime}
 
         return ToolResult.ok(self.name, result)
 

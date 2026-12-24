@@ -4,7 +4,7 @@ Replaces prefix-regex guessing: every run_shell decision flows through
 ``assess()`` and gets a structured :class:`CommandAssessment`. The auto-safe
 list is deliberately tiny (v1 conservative — safety beats coverage):
 
-  git status / git diff / git log   (+ flags)
+  git status / git diff / git log   (+ flags known to only read; not --output)
   pwd
   ls / dir                          (+ flags/args)
   cat <exactly one file inside the workspace>   (root required)
@@ -130,6 +130,37 @@ DANGEROUS_PATTERNS: list[tuple[str, str]] = [
 
 # ── v1 conservative auto-safe forms ──
 _GIT_SAFE_SUBCOMMANDS = frozenset({"status", "diff", "log"})
+# Flags of those subcommands that only read. An allowlist, because a denylist
+# of ``--output`` cannot hold: git accepts abbreviations (``--outpu=f``) and the
+# shell removes quotes and backslashes (``"--output=f"``) before git sees them.
+_GIT_READ_FLAGS = frozenset("""
+    -- -p -u -s -b -sb -v -vv -a -w -z -n -i -E -F -P -R -S -G -M -C -uno -unormal -uall
+    --patch --no-patch --raw --stat --numstat --shortstat --dirstat --summary --compact-summary
+    --name-only --name-status --cached --staged --merge-base --check --full-index --binary --text
+    --minimal --patience --histogram --word-diff --color-words --color --no-color --no-prefix
+    --no-ext-diff --no-textconv --no-renames --find-renames --find-copies --function-context
+    --ignore-all-space --ignore-space-change --ignore-space-at-eol --ignore-blank-lines
+    --exit-code --quiet --relative --pickaxe-all --pickaxe-regex
+    --oneline --graph --decorate --no-decorate --all --branches --tags --remotes --merges
+    --no-merges --first-parent --follow --reverse --date-order --topo-order --author-date-order
+    --abbrev-commit --no-abbrev-commit --left-right --cherry-pick --cherry-mark
+    --full-history --regexp-ignore-case --all-match --invert-grep
+    --max-count --skip --since --until --after --before --author --committer --grep --date
+    --short --branch --show-stash --long --verbose --porcelain --untracked-files --ignored
+    --ahead-behind --no-ahead-behind --column --no-column
+""".split())
+# Of the flags above, or on their own, the ones written ``--flag=value``.
+_GIT_READ_VALUE_FLAGS = frozenset("""
+    --stat --dirstat --unified --word-diff --color --find-renames --find-copies --diff-filter
+    --diff-algorithm --abbrev --relative --submodule --ignore-submodules --inter-hunk-context
+    --max-count --skip --since --until --after --before --author --committer --grep --date
+    --pretty --format --decorate --porcelain --untracked-files --ignored --column
+""".split())
+_GIT_FLAG_VALUE = re.compile(r"[\w.,:/@%+-]*")
+_GIT_SHORT_VALUE = re.compile(r"-\d+|-[nU]\d+|-[MC]\d+%?|-[SG][\w.]+")
+# A revision or path: starts with a character no shell turns into an option,
+# and holds nothing (``$X``, ``%X%``, ``!X!``) that expands to further words.
+_GIT_PLAIN_ARG = re.compile(r"[\w./:@][^$%!]*")
 _VERSION_TOOLS = frozenset({"python", "python3", "node"})
 _VERSION_FLAGS = frozenset({"--version", "-V", "-v"})
 _ACT_ROUTINE_COMMANDS = frozenset({"mkdir", "touch"})
@@ -223,8 +254,12 @@ def assess_argv(argv: list[str], root: str | None = None, cwd: str | None = None
             level=RiskLevel.SAFE, reasons=["directory listing"], requires_approval=False,
         )
 
-    # 6) git status / diff / log (+ flags).
-    if head == "git" and len(tokens) >= 2 and tokens[1].lower() in _GIT_SAFE_SUBCOMMANDS:
+    # 6) git status / diff / log, when every argument is known to only read.
+    #    Anything else (``--output=<file>`` writes) falls through to approval.
+    if (
+        head == "git" and len(tokens) >= 2 and tokens[1].lower() in _GIT_SAFE_SUBCOMMANDS
+        and all(_is_git_read_arg(t) for t in tokens[2:])
+    ):
         return CommandAssessment(
             level=RiskLevel.SAFE,
             reasons=[f"git {tokens[1].lower()}"],
@@ -281,6 +316,16 @@ def assess_argv(argv: list[str], root: str | None = None, cwd: str | None = None
 
     # 11) Everything else: ordinary command requiring approval.
     return CommandAssessment(level=RiskLevel.MEDIUM, reasons=["not in the auto-safe allowlist"])
+
+
+def _is_git_read_arg(token: str) -> bool:
+    """Is *token* a plain revision / path, or a flag known to only read?"""
+    if not token.startswith("-"):
+        return bool(_GIT_PLAIN_ARG.fullmatch(token))
+    if token in _GIT_READ_FLAGS or _GIT_SHORT_VALUE.fullmatch(token):
+        return True
+    flag, eq, value = token.partition("=")
+    return bool(eq) and flag in _GIT_READ_VALUE_FLAGS and bool(_GIT_FLAG_VALUE.fullmatch(value))
 
 
 def _is_current_interpreter(token: str) -> bool:

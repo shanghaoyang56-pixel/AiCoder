@@ -30,6 +30,8 @@ class StepResult:
     clean_text: str = ""
     raw_response: str = ""
     step: AgentStep | None = None
+    # The provider cut the reply off at the output limit: it is not finished.
+    truncated: bool = False
 
 
 class BaseAgentRunner(ABC):

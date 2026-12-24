@@ -49,6 +49,14 @@ def extract_usage(response: Any) -> tuple[int, int] | None:
     return None
 
 
+#: What ``choices[0].finish_reason`` says when the output limit cut the reply off.
+_CUT_OFF = ("length", "max_tokens")
+
+
+def is_cut_off(finish_reason: Any) -> bool:
+    return isinstance(finish_reason, str) and finish_reason in _CUT_OFF
+
+
 def extract_cache_usage(response: Any) -> tuple[int, int]:
     """(cache_read_tokens, cache_write_tokens) from a usage object.
 

@@ -293,6 +293,8 @@ class Model:
             messages=apply_cache_control(messages, self.backend_model),
             stream=stream,
         )
+        if stream:  # without it a stream reports no token usage at all
+            kwargs["stream_options"] = {"include_usage": True}
         kwargs["max_tokens"] = self.max_output_tokens
         kwargs["timeout"] = 60  # 60秒超时，防止无限挂起
         if temperature is not None:

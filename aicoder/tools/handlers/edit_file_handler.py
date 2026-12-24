@@ -54,17 +54,6 @@ class EditFileHandler(ToolHandler):
         replace_clean = strip_quoted_wrapping(replace, path, coder.fence)
         new_content = do_replace(full_path, existing, search_clean, replace_clean, coder.fence)
 
-        # 如果主文件没匹配上，尝试在其他聊天文件中查找
-        # （abs_fnames 内均为已通过解析校验的绝对路径）
-        if new_content is None and search.strip():
-            for fp in coder.abs_fnames:
-                content = coder.io.read_text(fp) or ""
-                new_content = do_replace(fp, content, search_clean, replace_clean, coder.fence)
-                if new_content:
-                    full_path = fp
-                    path = coder.get_rel_fname(fp)
-                    break
-
         if new_content is None:
             # 构建详细的错误信息
             msg_parts = [f"SEARCH block not found in {path}."]
@@ -78,6 +67,18 @@ class EditFileHandler(ToolHandler):
                 suggestion = find_similar_lines(search, existing) if existing else ""
                 if suggestion:
                     msg_parts.append(f"\nDid you mean to match these lines?\n```\n{suggestion}\n```")
+
+                # Only the requested path was authorized, so another file is
+                # named here and never edited in its place.
+                elsewhere = sorted(
+                    coder.get_rel_fname(fp) for fp in coder.abs_fnames
+                    if str(fp) != full_path and search_clean in (coder.io.read_text(fp) or "")
+                )
+                if elsewhere:
+                    msg_parts.append(
+                        f"\nNOTE: This text is in {', '.join(elsewhere[:3])}. If that is the file "
+                        "you meant, call edit_file again with that path."
+                    )
 
                 # 检查 replace 是否已经存在
                 if replace.strip() and replace.strip() in existing:
