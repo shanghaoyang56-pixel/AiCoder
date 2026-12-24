@@ -757,6 +757,15 @@ layer enforces; the model is never its own permission administrator.
   (300 s for all tasks of a call) and tells the remaining subagents to stop
 - **Streams did not ask for token usage** (`stream_options.include_usage`), and
   requests refused with a 4xx (bad key, no balance) were sent three times
+- **Every shell command was given up on after 30 s**, although test runs, builds
+  and installs are meant to get 300 s: the executor's own limit came first. The
+  command's limit is now the only one, and flags before the verb
+  (`mvn -B test`) are recognised
+- **A timed-out shell command kept running, and could be run again.** Only the
+  shell was killed; now its whole process tree is, also when the run is
+  cancelled. The executor repeated any failed command whose output mentioned a
+  timeout or an `OSError`; shell commands are never repeated. What a stopped
+  command may have changed is now on the run's record
 
 **What the first Linux run found** (CI on the pushed tree, 2026-12-24: 9
 failures, 2272 passed — none of it reachable from the Windows machine the

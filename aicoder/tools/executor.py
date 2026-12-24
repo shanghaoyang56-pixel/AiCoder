@@ -46,7 +46,7 @@ class ToolCoordinator:
 class _TimeoutWrapper:
     """Run a handler in a thread so timeouts work cross-platform."""
 
-    def __init__(self, timeout: float):
+    def __init__(self, timeout: float | None):  # None: the handler limits itself
         self.timeout = timeout
         self._timed_out = False
 
@@ -63,7 +63,13 @@ class _TimeoutWrapper:
 
         thread = threading.Thread(target=target, daemon=True)
         thread.start()
-        thread.join(timeout=self.timeout)
+        # In slices: on Windows Ctrl+C does not get through a single long join.
+        deadline = None if self.timeout is None else time.monotonic() + self.timeout
+        while thread.is_alive():
+            left = 0.5 if deadline is None else min(0.5, deadline - time.monotonic())
+            if left <= 0:
+                break
+            thread.join(timeout=left)
 
         if thread.is_alive():
             self._timed_out = True
@@ -182,6 +188,7 @@ class ToolExecutor:
             self._coder.io.tool_output("Executing: " + tool_call.name)
 
         last_result = None
+        retryable = getattr(handler, "retryable", True) is not False
         for attempt in range(MAX_RETRIES + 1):
             if attempt > 0:
                 delay = min(RETRY_BASE_DELAY * (2 ** (attempt - 1)), RETRY_MAX_DELAY)
@@ -193,7 +200,11 @@ class ToolExecutor:
                 time.sleep(delay)
 
             wrapper = _TimeoutWrapper(timeout)
-            result, err = wrapper.run(handler.execute, tool_call, self._coder)
+            try:
+                result, err = wrapper.run(handler.execute, tool_call, self._coder)
+            except KeyboardInterrupt:
+                handler.interrupt(self._coder)
+                raise
 
             if err is not None:
                 if isinstance(err, TimeoutError) or wrapper.did_timeout:
@@ -202,7 +213,7 @@ class ToolExecutor:
                         "Try breaking the operation into smaller steps."
                     )
                     last_result = ToolResult.fail(tool_call.name, msg)
-                    if _is_retryable_error(msg):
+                    if retryable and _is_retryable_error(msg):
                         continue
                     break
 
@@ -210,12 +221,12 @@ class ToolExecutor:
                     tool_call.name,
                     f"Execution error: {err}",
                 )
-                if _is_retryable_error(str(err)):
+                if retryable and _is_retryable_error(str(err)):
                     continue
                 break
 
             last_result = result
-            if result.success or not _is_retryable_error(result.error or ""):
+            if result.success or not retryable or not _is_retryable_error(result.error or ""):
                 break
 
         result = last_result
@@ -295,7 +306,9 @@ class ToolExecutor:
 
         return first[:160]
 
-    def _resolve_timeout(self, tool_call: ToolCall, handler: ToolHandler) -> float:
+    def _resolve_timeout(self, tool_call: ToolCall, handler: ToolHandler) -> float | None:
+        if getattr(handler, "self_timed", False) is True:
+            return None
         timeout_str = tool_call.get("timeout", "")
         if timeout_str:
             try:

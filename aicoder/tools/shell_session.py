@@ -14,12 +14,22 @@ shlex-split, no-shell execution did not support.
 """
 from __future__ import annotations
 
+import contextlib
 import os
 import re
+import signal
+import subprocess
 import sys
+import threading
+import time
+from collections.abc import Callable
 
 MARKER = "__AICODER_STATE__"
 _MARKER_RE = re.compile(re.escape(MARKER) + r"(.+?)__(\d+)\s*$")
+
+
+class CommandCancelled(Exception):
+    """The user cancelled the run while a command was running."""
 
 
 class ShellSession:
@@ -28,6 +38,7 @@ class ShellSession:
     def __init__(self, root: str):
         self.root = root
         self.cwd: str = root
+        self.interrupted = threading.Event()  # Ctrl+C: end the running command
         self.commands_run: int = 0
 
     # -- command construction ------------------------------------------------
@@ -132,6 +143,7 @@ def run_session_command(
     command: str,
     timeout: float,
     fallback_cwd: str,
+    should_stop: Callable[[], bool] | None = None,
 ) -> SessionCommandResult:
     """Execute one command in the session and update the session cwd.
 
@@ -140,8 +152,17 @@ def run_session_command(
     cwd kwarg; the state marker the wrapper appends reports the command's
     real exit code and the resulting working directory back to the
     session.
+
+    When *timeout* is over (``subprocess.TimeoutExpired``) or *should_stop*
+    says so (:class:`CommandCancelled`), the command is ended together with
+    every process it started.
     """
-    return _run_argv(session.wrap(command), timeout, session, fallback_cwd)
+    session.interrupted.clear()
+
+    def stop() -> bool:
+        return session.interrupted.is_set() or (should_stop is not None and should_stop())
+
+    return _run_argv(session.wrap(command), timeout, session, fallback_cwd, stop)
 
 
 def _run_argv(
@@ -149,6 +170,7 @@ def _run_argv(
     timeout: float,
     session: ShellSession,
     fallback_cwd: str,
+    should_stop: Callable[[], bool] | None = None,
 ) -> SessionCommandResult:
     """Run a prepared shell script and decode the session state marker."""
     # Opt-in filesystem sandbox (bwrap / sandbox-exec where available)
@@ -171,16 +193,16 @@ def _run_argv(
             pass  # sandbox detection must never break command execution
     try:
         if argv is not None:
-            proc = _spawn_wrapped(argv, timeout, session.cwd)
+            proc = _spawn_wrapped(argv, timeout, session.cwd, should_stop)
         else:
-            proc = _spawn(script, timeout, session.cwd)
+            proc = _spawn(script, timeout, session.cwd, should_stop)
     except (FileNotFoundError, NotADirectoryError, OSError):
         # Session cwd vanished (deleted directory) — restart at the root.
         session.cwd = fallback_cwd
         if argv is not None:
-            proc = _spawn_wrapped(argv, timeout, fallback_cwd)
+            proc = _spawn_wrapped(argv, timeout, fallback_cwd, should_stop)
         else:
-            proc = _spawn(script, timeout, fallback_cwd)
+            proc = _spawn(script, timeout, fallback_cwd, should_stop)
     finally:
         if cleanup is not None:
             try:
@@ -212,7 +234,54 @@ def _run_argv(
     )
 
 
-def _spawn(script: str, timeout: float, cwd: str):
+def _kill_tree(proc: subprocess.Popen) -> None:
+    """End *proc* and everything it started — killing the shell alone leaves
+    the real command (a test run, a build) running."""
+    if sys.platform == "win32":
+        with contextlib.suppress(OSError, subprocess.SubprocessError):
+            subprocess.run(["taskkill", "/F", "/T", "/PID", str(proc.pid)],
+                           capture_output=True, stdin=subprocess.DEVNULL, timeout=10)
+    else:
+        # The child leads its own process group (start_new_session)
+        with contextlib.suppress(OSError):
+            os.killpg(proc.pid, signal.SIGKILL)
+    with contextlib.suppress(OSError):
+        proc.kill()
+
+
+def _run_tree(
+    argv: list[str], timeout: float, should_stop: Callable[[], bool] | None = None, **kwargs,
+) -> subprocess.CompletedProcess:
+    """``subprocess.run`` with captured output, whose end is the end of the
+    whole process tree, and which can be stopped while it runs."""
+    proc = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE, **kwargs)
+    deadline = time.monotonic() + timeout
+    try:
+        while True:
+            left = deadline - time.monotonic()
+            try:
+                out, err = proc.communicate(timeout=max(0.0, min(0.2, left)))
+                return subprocess.CompletedProcess(argv, proc.returncode, out, err)
+            except subprocess.TimeoutExpired:
+                if should_stop is not None and should_stop():
+                    raise CommandCancelled("cancelled by the user") from None
+                if time.monotonic() < deadline:
+                    continue
+            _kill_tree(proc)
+            out = err = ""
+            with contextlib.suppress(subprocess.TimeoutExpired):  # what it had printed
+                out, err = proc.communicate(timeout=5)
+            raise subprocess.TimeoutExpired(argv, timeout, output=out, stderr=err)
+    except subprocess.TimeoutExpired:
+        raise  # already ended above
+    except BaseException:
+        _kill_tree(proc)
+        with contextlib.suppress(subprocess.TimeoutExpired):
+            proc.wait(timeout=5)
+        raise
+
+
+def _spawn(script: str, timeout: float, cwd: str, should_stop: Callable[[], bool] | None = None):
     """Spawn one shell process in its own process group with a scrubbed env.
 
     The env scrub drops secret-looking variables so the child cannot reuse
@@ -221,15 +290,11 @@ def _spawn(script: str, timeout: float, cwd: str):
     replacement — on Chinese Windows the console codepage is GBK, so the
     Windows script switches the child to UTF-8 first (chcp 65001).
     """
-    import subprocess
-
     kwargs = {
-        "capture_output": True,
         "text": True,
         "encoding": "utf-8",
         "errors": "replace",
         "cwd": cwd,
-        "timeout": timeout,
         "env": sanitize_env(),
         # never the backend's own stdin: in --serve mode that is a pipe with
         # a read pending on it, and a child inheriting it hangs on Windows
@@ -253,8 +318,8 @@ def _spawn(script: str, timeout: float, cwd: str):
         try:
             with os.fdopen(fd, "w", encoding="utf-8", newline="\r\n") as f:
                 f.write("@echo off\r\nchcp 65001>nul\r\n" + script + "\r\n")
-            return subprocess.run(
-                ["cmd", "/v:on", "/c", script_path], **kwargs
+            return _run_tree(
+                ["cmd", "/v:on", "/c", script_path], timeout, should_stop, **kwargs
             )
         finally:
             try:
@@ -262,29 +327,27 @@ def _spawn(script: str, timeout: float, cwd: str):
             except OSError:
                 pass
     kwargs["start_new_session"] = True
-    return subprocess.run(["/bin/sh", "-c", script], **kwargs)
+    return _run_tree(["/bin/sh", "-c", script], timeout, should_stop, **kwargs)
 
 
-def _spawn_wrapped(argv: list[str], timeout: float, cwd: str):
+def _spawn_wrapped(
+    argv: list[str], timeout: float, cwd: str, should_stop: Callable[[], bool] | None = None,
+):
     """Run a pre-built sandbox argv (bwrap / sandbox-exec wrappers).
 
     Only the two known wrapper prefixes are executed; anything else fails
     closed rather than running an unvalidated argv.
     """
-    import subprocess
-
     kwargs = {
-        "capture_output": True,
         "text": True,
         "encoding": "utf-8",
         "errors": "replace",
         "cwd": cwd,
-        "timeout": timeout,
         "env": sanitize_env(),
         "start_new_session": True,
     }
     if argv[:1] == ["bwrap"]:
-        return subprocess.run(["bwrap", *argv[1:]], **kwargs)
+        return _run_tree(["bwrap", *argv[1:]], timeout, should_stop, **kwargs)
     if argv[:1] == ["/usr/bin/sandbox-exec"]:
-        return subprocess.run(["/usr/bin/sandbox-exec", *argv[1:]], **kwargs)
+        return _run_tree(["/usr/bin/sandbox-exec", *argv[1:]], timeout, should_stop, **kwargs)
     raise ValueError(f"refusing to run unknown sandbox wrapper: {argv[:1]}")
