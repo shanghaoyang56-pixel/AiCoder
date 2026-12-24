@@ -735,6 +735,13 @@ layer enforces; the model is never its own permission administrator.
 
 ### Fixed
 
+- **`git diff --output=<file>` was treated as read-only.** `git diff`, `log` and
+  `status` were auto-safe with any flag, so this write ran in sniff / plan mode
+  without a prompt and was never recorded as a change. They are now auto-safe
+  only with flags known to just read (`shell_policy.py`); any other flag, and
+  quoted or expanding arguments, needs approval in act mode and is denied in
+  the read-only modes
+
 **What the first Linux run found** (CI on the pushed tree, 2026-12-24: 9
 failures, 2272 passed — none of it reachable from the Windows machine the
 tests were written on; each is reproduced and verified on Ubuntu).
