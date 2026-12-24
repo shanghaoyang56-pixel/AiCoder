@@ -9,7 +9,8 @@ list is deliberately tiny (v1 conservative — safety beats coverage):
   ls / dir                          (+ flags/args)
   cat <exactly one file inside the workspace>   (root required)
   python / python3 / node --version
-  mkdir / touch                     (LOW — act-mode routine creation only)
+  mkdir / touch <unprotected paths inside the workspace>
+                                    (LOW — act-mode routine creation only)
   <current interpreter> -m py_compile <workspace files>
                                     (argv form only — parse-only, used by the
                                      verification runner; never a bare python)
@@ -163,17 +164,27 @@ _GIT_SHORT_VALUE = re.compile(r"-\d+|-[nU]\d+|-[MC]\d+%?|-[SG][\w.]+")
 _GIT_PLAIN_ARG = re.compile(r"[\w./:@][^$%!]*")
 _VERSION_TOOLS = frozenset({"python", "python3", "node"})
 _VERSION_FLAGS = frozenset({"--version", "-V", "-v"})
-_ACT_ROUTINE_COMMANDS = frozenset({"mkdir", "touch"})
+# Routine creation, with the flags that name no further file.
+_ACT_ROUTINE_COMMANDS: dict[str, frozenset[str]] = {
+    "mkdir": frozenset({"-p", "-v", "-pv", "-vp", "--parents", "--verbose"}),
+    "touch": frozenset({"-a", "-c", "-m", "--no-create"}),
+}
+# A path every shell leaves as it is written: no ``~``, ``$X``, ``%X%``, glob,
+# brace, quote or escape — and none of the characters cmd splits arguments at
+# (``,`` ``=``).  Only then is the path that was checked the path that is used.
+_LITERAL_PATH = re.compile(r"[\w./:@+\\-]+" if sys.platform == "win32" else r"[\w./:@+-]+")
 # ``python -m <module>`` forms that only parse the listed files: they never
 # execute workspace code (py_compile writes its .pyc outside the tree).
 _PARSE_ONLY_MODULES = frozenset({"py_compile"})
 
 
-def assess(command: str, root: str | None = None) -> CommandAssessment:
+def assess(command: str, root: str | None = None, cwd: str | None = None) -> CommandAssessment:
     """Classify one shell command. Pure function; never raises.
 
     ``root`` enables the ``cat <workspace-file>`` form — without it, ``cat``
-    can never be auto-safe because the target cannot be verified.
+    can never be auto-safe because the target cannot be verified.  ``cwd`` is
+    where the command will run (the shell session follows ``cd``); relative
+    paths belong to it.  Default: the root.
     """
     command = (command or "").strip()
     if not command:
@@ -201,7 +212,7 @@ def assess(command: str, root: str | None = None) -> CommandAssessment:
                 reasons=[f"shell operator or redirection present: {ch!r}"],
             )
 
-    return assess_argv(command.split(), root)
+    return assess_argv(command.split(), root, cwd)
 
 
 def assess_argv(argv: list[str], root: str | None = None, cwd: str | None = None) -> CommandAssessment:
@@ -267,33 +278,36 @@ def assess_argv(argv: list[str], root: str | None = None, cwd: str | None = None
         )
 
     # 7) cat <workspace-file> — exactly one argument, resolved inside root.
-    #    (path_guard is imported lazily: importing it at module scope pulls
-    #    aicoder.tools' __init__ → executor → permission stack → back here,
-    #    a cycle. Lazy import keeps shell_policy importable by everyone.)
     if head == "cat" and len(tokens) == 2:
         if root:
-            from .tools.path_guard import PathEscapeError, resolve_workspace_path
-
-            try:
-                resolve_workspace_path(root, tokens[1])
+            if _is_workspace_path(tokens[1], root, cwd):
                 return CommandAssessment(
                     level=RiskLevel.SAFE,
                     reasons=["cat workspace file"],
                     requires_approval=False,
                 )
-            except PathEscapeError:
-                return CommandAssessment(
-                    level=RiskLevel.MEDIUM,
-                    reasons=["cat target resolves outside the workspace"],
-                )
+            return CommandAssessment(
+                level=RiskLevel.MEDIUM,
+                reasons=["cat target is not a plain path inside the workspace"],
+            )
         return CommandAssessment(
             level=RiskLevel.MEDIUM,
             reasons=["cat requires a workspace root to verify the target"],
         )
 
     # 8) Act-mode routine creation (mkdir / touch) — still a mutation, so
-    #    read-only modes reject it; act auto-approves.
+    #    read-only modes reject it; act auto-approves inside the workspace,
+    #    under the same protected-path policy as the file tools.
     if head in _ACT_ROUTINE_COMMANDS:
+        flags = _ACT_ROUTINE_COMMANDS[head]
+        paths = [t for t in tokens[1:] if t not in flags]
+        if not paths or not all(
+            _is_workspace_path(p, root or os.getcwd(), cwd, write=True) for p in paths
+        ):
+            return CommandAssessment(
+                level=RiskLevel.MEDIUM,
+                reasons=[f"{head} target is not a plain, unprotected path inside the workspace"],
+            )
         return CommandAssessment(
             level=RiskLevel.LOW,
             reasons=[f"routine creation: {head}"],
@@ -316,6 +330,21 @@ def assess_argv(argv: list[str], root: str | None = None, cwd: str | None = None
 
     # 11) Everything else: ordinary command requiring approval.
     return CommandAssessment(level=RiskLevel.MEDIUM, reasons=["not in the auto-safe allowlist"])
+
+
+def _is_workspace_path(token: str, root: str, cwd: str | None, write: bool = False) -> bool:
+    """Does *token*, as the shell will use it in *cwd*, name something inside
+    *root* — and, for a write, something the agent may write?"""
+    if token.startswith("-") or not _LITERAL_PATH.fullmatch(token):
+        return False
+    from .security.workspace import resolve_workspace_path, resolve_workspace_write_path
+
+    resolve = resolve_workspace_write_path if write else resolve_workspace_path
+    try:
+        resolve(root, os.path.join(os.path.abspath(cwd or root), token))
+    except (OSError, ValueError, RuntimeError):  # outside, protected, or a symlink loop
+        return False
+    return True
 
 
 def _is_git_read_arg(token: str) -> bool:

@@ -122,6 +122,7 @@ class ApprovalController:
         tool_name: str,
         params: dict | None = None,
         root: str | None = None,
+        cwd: str | None = None,
     ) -> tuple[bool, str]:
         """Return (auto_approve: bool, reason: str)."""
         params = params or {}
@@ -137,7 +138,7 @@ class ApprovalController:
 
         # run_shell has special handling
         if tool_name == "run_shell":
-            return self._check_command(params.get("command", ""), root)
+            return self._check_command(params.get("command", ""), root, cwd)
 
         # Other tools: check the category flag
         if getattr(self.settings, category, False):
@@ -151,14 +152,14 @@ class ApprovalController:
 
         return False, f"requires approval ({category})"
 
-    def is_command_safe(self, command: str, root: str | None = None) -> bool:
+    def is_command_safe(self, command: str, root: str | None = None, cwd: str | None = None) -> bool:
         """Check if a shell command is auto-safe.
 
         Delegates to ``shell_policy.assess`` — a command qualifies only as a
         single simple command on the conservative allowlist (no operators,
         no redirects, no substitution, no multi-command).
         """
-        return assess(command, root).level.value == "safe"
+        return assess(command, root, cwd).level.value == "safe"
 
     def is_command_dangerous(self, command: str) -> tuple[bool, str]:
         """Check if a shell command matches known-dangerous patterns."""
@@ -189,10 +190,10 @@ class ApprovalController:
 
     # ---- internals ---------------------------------------------------------
 
-    def _check_command(self, command: str, root: str | None = None) -> tuple[bool, str]:
+    def _check_command(self, command: str, root: str | None = None, cwd: str | None = None) -> tuple[bool, str]:
         """Full command approval check."""
         # Always allow safe commands when execute_safe_cmds is on
-        if self.settings.execute_safe_cmds and self.is_command_safe(command, root):
+        if self.settings.execute_safe_cmds and self.is_command_safe(command, root, cwd):
             return True, "safe command auto-approved"
 
         # Always allow commands in the explicit allowlist

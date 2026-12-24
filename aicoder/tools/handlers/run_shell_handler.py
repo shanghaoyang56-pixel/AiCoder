@@ -9,7 +9,7 @@ ToolHandler contract while avoiding the false positive.
 import shlex, subprocess, time, os, re, sys
 from .base import ToolHandler
 from ..result import ToolCall, ToolResult, unknown_scope_effect
-from ..shell_session import CommandCancelled, ShellSession, run_session_command
+from ..shell_session import CommandCancelled, ShellSession, run_session_command, session_cwd
 from ...shell_policy import BLOCKED_PATTERNS, DANGEROUS_PATTERNS, RiskLevel, assess
 
 # ── 超时常量 ──
@@ -171,7 +171,7 @@ def _run_shell_impl(tool_call: ToolCall, coder) -> ToolResult:
 def _scope_level(command: str, coder) -> RiskLevel:
     """The policy's verdict for the command about to run (never raises)."""
     try:
-        return assess(command, getattr(coder, "root", None)).level
+        return assess(command, getattr(coder, "root", None), session_cwd(coder)).level
     except Exception:
         return RiskLevel.MEDIUM
 
