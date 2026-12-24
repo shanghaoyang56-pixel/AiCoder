@@ -14,22 +14,17 @@ shlex-split, no-shell execution did not support.
 """
 from __future__ import annotations
 
-import contextlib
 import os
 import re
-import signal
 import subprocess
 import sys
 import threading
-import time
 from collections.abc import Callable
+
+from ..process_tree import CommandCancelled, run_tree  # noqa: F401 - CommandCancelled is re-exported
 
 MARKER = "__AICODER_STATE__"
 _MARKER_RE = re.compile(re.escape(MARKER) + r"(.+?)__(\d+)\s*$")
-
-
-class CommandCancelled(Exception):
-    """The user cancelled the run while a command was running."""
 
 
 class ShellSession:
@@ -234,53 +229,6 @@ def _run_argv(
     )
 
 
-def _kill_tree(proc: subprocess.Popen) -> None:
-    """End *proc* and everything it started — killing the shell alone leaves
-    the real command (a test run, a build) running."""
-    if sys.platform == "win32":
-        with contextlib.suppress(OSError, subprocess.SubprocessError):
-            subprocess.run(["taskkill", "/F", "/T", "/PID", str(proc.pid)],
-                           capture_output=True, stdin=subprocess.DEVNULL, timeout=10)
-    else:
-        # The child leads its own process group (start_new_session)
-        with contextlib.suppress(OSError):
-            os.killpg(proc.pid, signal.SIGKILL)
-    with contextlib.suppress(OSError):
-        proc.kill()
-
-
-def _run_tree(
-    argv: list[str], timeout: float, should_stop: Callable[[], bool] | None = None, **kwargs,
-) -> subprocess.CompletedProcess:
-    """``subprocess.run`` with captured output, whose end is the end of the
-    whole process tree, and which can be stopped while it runs."""
-    proc = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE, **kwargs)
-    deadline = time.monotonic() + timeout
-    try:
-        while True:
-            left = deadline - time.monotonic()
-            try:
-                out, err = proc.communicate(timeout=max(0.0, min(0.2, left)))
-                return subprocess.CompletedProcess(argv, proc.returncode, out, err)
-            except subprocess.TimeoutExpired:
-                if should_stop is not None and should_stop():
-                    raise CommandCancelled("cancelled by the user") from None
-                if time.monotonic() < deadline:
-                    continue
-            _kill_tree(proc)
-            out = err = ""
-            with contextlib.suppress(subprocess.TimeoutExpired):  # what it had printed
-                out, err = proc.communicate(timeout=5)
-            raise subprocess.TimeoutExpired(argv, timeout, output=out, stderr=err)
-    except subprocess.TimeoutExpired:
-        raise  # already ended above
-    except BaseException:
-        _kill_tree(proc)
-        with contextlib.suppress(subprocess.TimeoutExpired):
-            proc.wait(timeout=5)
-        raise
-
-
 def _spawn(script: str, timeout: float, cwd: str, should_stop: Callable[[], bool] | None = None):
     """Spawn one shell process in its own process group with a scrubbed env.
 
@@ -318,7 +266,7 @@ def _spawn(script: str, timeout: float, cwd: str, should_stop: Callable[[], bool
         try:
             with os.fdopen(fd, "w", encoding="utf-8", newline="\r\n") as f:
                 f.write("@echo off\r\nchcp 65001>nul\r\n" + script + "\r\n")
-            return _run_tree(
+            return run_tree(
                 ["cmd", "/v:on", "/c", script_path], timeout, should_stop, **kwargs
             )
         finally:
@@ -326,8 +274,7 @@ def _spawn(script: str, timeout: float, cwd: str, should_stop: Callable[[], bool
                 os.unlink(script_path)
             except OSError:
                 pass
-    kwargs["start_new_session"] = True
-    return _run_tree(["/bin/sh", "-c", script], timeout, should_stop, **kwargs)
+    return run_tree(["/bin/sh", "-c", script], timeout, should_stop, **kwargs)
 
 
 def _spawn_wrapped(
@@ -344,10 +291,9 @@ def _spawn_wrapped(
         "errors": "replace",
         "cwd": cwd,
         "env": sanitize_env(),
-        "start_new_session": True,
     }
     if argv[:1] == ["bwrap"]:
-        return _run_tree(["bwrap", *argv[1:]], timeout, should_stop, **kwargs)
+        return run_tree(["bwrap", *argv[1:]], timeout, should_stop, **kwargs)
     if argv[:1] == ["/usr/bin/sandbox-exec"]:
-        return _run_tree(["/usr/bin/sandbox-exec", *argv[1:]], timeout, should_stop, **kwargs)
+        return run_tree(["/usr/bin/sandbox-exec", *argv[1:]], timeout, should_stop, **kwargs)
     raise ValueError(f"refusing to run unknown sandbox wrapper: {argv[:1]}")

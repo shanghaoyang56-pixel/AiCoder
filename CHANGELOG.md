@@ -766,6 +766,8 @@ layer enforces; the model is never its own permission administrator.
   cancelled. The executor repeated any failed command whose output mentioned a
   timeout or an `OSError`; shell commands are never repeated. What a stopped
   command may have changed is now on the run's record
+- **A verification check that timed out left its children running** (Maven's test
+  JVM, pytest's subprocesses); on Windows it also waited for them. It now ends with its whole process tree, like a shell command
 
 **What the first Linux run found** (CI on the pushed tree, 2026-12-24: 9
 failures, 2272 passed — none of it reachable from the Windows machine the

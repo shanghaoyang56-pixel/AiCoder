@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import subprocess
 import sys
+import time
 from pathlib import Path
 from unittest.mock import patch
 
@@ -23,6 +24,7 @@ from aicoder.approval import ApprovalController, AutoApprovalSettings
 from aicoder.graph.nodes import _reusable_result, verify_node
 from aicoder.graph.state import register_coder, unregister_coder
 from aicoder.permission_service import evaluate_command
+from aicoder.process_tree import run_tree
 from aicoder.shell_policy import RiskLevel, assess, assess_argv
 from aicoder.tools.result import file_digest
 from aicoder.verification.planner import format_not_run_feedback, plan_verification_tasks
@@ -45,7 +47,7 @@ def _py_task(argv, **kw) -> VerificationTask:
 class TestRunnerUsesArgvWithoutShell:
     def test_argv_and_cwd_are_passed_through_unchanged(self, tmp_path):
         fake = subprocess.CompletedProcess(args=[], returncode=0, stdout="ok", stderr="")
-        with patch("aicoder.verification.runner.subprocess.run", return_value=fake) as run:
+        with patch("aicoder.verification.runner.run_tree", return_value=fake) as run:
             result = run_verification_tasks(
                 [_py_task([PY, "-c", "print(1)"], cwd=str(tmp_path))], root=str(tmp_path / "elsewhere"),
             ).results[0]
@@ -96,8 +98,8 @@ class TestRunnerUsesArgvWithoutShell:
             task_id="legacy", name="legacy", level="light",
             command=f'"{PY}" -c "print(\'legacy ok\')"',
         )
-        with patch("aicoder.verification.runner.subprocess.run",
-                   wraps=subprocess.run) as run:
+        with patch("aicoder.verification.runner.run_tree",
+                   wraps=run_tree) as run:
             result = run_verification_tasks([task], root=str(tmp_path)).results[0]
         assert result.status == "passed"
         assert run.call_args.args[0] == [PY, "-c", "print('legacy ok')"]
@@ -116,7 +118,7 @@ class TestRunnerUsesArgvWithoutShell:
 class TestRunnerRecordsWhyNothingRan:
     def test_missing_interpreter(self, tmp_path):
         gone = str(tmp_path / "no" / "such" / "python.exe")
-        with patch("aicoder.verification.runner.subprocess.run") as run:
+        with patch("aicoder.verification.runner.run_tree") as run:
             result = run_verification_tasks([_py_task([gone, "-m", "py_compile", "x.py"])]).results[0]
         run.assert_not_called()
         assert (result.status, result.reason) == ("error", "interpreter_missing")
@@ -124,7 +126,7 @@ class TestRunnerRecordsWhyNothingRan:
 
     def test_missing_tool_module_is_not_a_code_failure(self, tmp_path):
         (tmp_path / "mod.py").write_text("x = 1\n", encoding="utf-8")
-        with patch("aicoder.verification.runner.subprocess.run") as run:
+        with patch("aicoder.verification.runner.run_tree") as run:
             result = run_verification_tasks(
                 [_py_task([PY, "-m", "flake8", "mod.py"], cwd=str(tmp_path))],
             ).results[0]
@@ -147,6 +149,18 @@ class TestRunnerRecordsWhyNothingRan:
         result = run_verification_tasks([task]).results[0]
         assert (result.status, result.reason) == ("error", "timeout")
         assert result.exit_code is None
+
+    def test_a_timeout_ends_what_the_check_started(self, tmp_path):
+        """Maven's test JVM, pytest's children: they must not outlive the check
+        (on Windows they also delayed its end)."""
+        child = "import time, pathlib; time.sleep(2.5); pathlib.Path('late').touch()"
+        code = f"import subprocess, sys; subprocess.run([sys.executable, '-c', {child!r}])"
+        started = time.monotonic()
+        result = run_verification_tasks([_py_task([PY, "-c", code], cwd=str(tmp_path), timeout_ms=1000)]).results[0]
+        assert (result.status, result.reason) == ("error", "timeout")
+        assert time.monotonic() - started < 2.4
+        time.sleep(2.5)
+        assert not (tmp_path / "late").exists()
 
 
 class TestRoundPassSemantics:
@@ -381,7 +395,7 @@ class TestVerifyNodeRefusalAndReuse:
         bad = tmp_path / "bad.py"
         bad.write_text("def x(:\n", encoding="utf-8")
         self.coder._approval = ApprovalController(AutoApprovalSettings(execute_safe_cmds=False))
-        with patch("aicoder.verification.runner.subprocess.run") as run:
+        with patch("aicoder.verification.runner.run_tree") as run:
             result = verify_node(_state(tmp_path, [_write_obs("bad.py", file_digest(str(bad)))]))
         run.assert_not_called()
         [syntax] = [r for r in result["verification_results"][0]["results"] if r["task_id"] == "syntax_check"]
@@ -410,7 +424,7 @@ class TestVerifyNodeRefusalAndReuse:
             "task_id": "syntax_check", "status": "failed", "exit_code": 1,
             "files": {"ok.py": digest}, "reason": "", "required": True,
         }]}]
-        with patch("aicoder.verification.runner.subprocess.run") as run:
+        with patch("aicoder.verification.runner.run_tree") as run:
             result = verify_node(_state(tmp_path, [_write_obs("ok.py", digest)], prior=prior))
         run.assert_not_called()
         [syntax] = [r for r in result["verification_results"][-1]["results"] if r["task_id"] == "syntax_check"]
@@ -431,7 +445,7 @@ class TestVerifyNodeRefusalAndReuse:
         assert syntax["files"] == {"ok.py": digest}
 
     def test_file_that_vanished_is_recorded_not_checked(self, tmp_path):
-        with patch("aicoder.verification.runner.subprocess.run") as run:
+        with patch("aicoder.verification.runner.run_tree") as run:
             result = verify_node(_state(tmp_path, [_write_obs("gone.py", "deadbeef")]))
         run.assert_not_called()
         assert "verification_results" not in result
@@ -448,7 +462,7 @@ class TestVerifyNodeRefusalAndReuse:
                 {"action": "unknown", "path": "", "tool": "run_shell"},
             ]},
         ]
-        with patch("aicoder.verification.runner.subprocess.run") as run:
+        with patch("aicoder.verification.runner.run_tree") as run:
             result = verify_node(_state(tmp_path, observations))
         run.assert_not_called()
         assert "verification_results" not in result
