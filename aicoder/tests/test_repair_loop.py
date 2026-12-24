@@ -15,7 +15,6 @@ from __future__ import annotations
 
 import json
 import shutil
-import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
 from unittest.mock import patch
@@ -23,6 +22,7 @@ from unittest.mock import patch
 import pytest
 
 from aicoder.harness.completion import CompletionPolicy, RunView, evaluate_completion, repair_key
+from aicoder.process_tree import run_tree
 from aicoder.tests import run_harness as h
 from aicoder.tests.w3_harness import acceptance_module, needs_real_tools
 
@@ -58,8 +58,8 @@ class ProcessSpy:
         self.tool, self.calls = tool, []
 
     def __enter__(self):
-        self._real = subprocess.run          # captured before anything is patched
-        self._patch = patch("aicoder.verification.runner.subprocess.run", side_effect=self._run)
+        self._real = run_tree          # captured before anything is patched
+        self._patch = patch("aicoder.verification.runner.run_tree", side_effect=self._run)
         self._patch.start()
         return self
 

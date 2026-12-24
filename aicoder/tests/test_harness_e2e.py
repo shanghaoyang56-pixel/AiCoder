@@ -20,6 +20,7 @@ import sys
 import tempfile
 import uuid
 from dataclasses import dataclass, field
+from functools import partial
 from pathlib import Path
 from unittest.mock import patch
 
@@ -27,6 +28,7 @@ from aicoder.agent_step_store import AgentStepStore
 from aicoder.approval import ApprovalController, AutoApprovalSettings
 from aicoder.coders.touched_files import TouchedFiles
 from aicoder.graph.state import unregister_coder
+from aicoder.process_tree import run_tree
 from aicoder.runners import register_runner, unregister_runner
 from aicoder.runners.cot_agent_runner import CotAgentRunner
 from aicoder.tests.conftest import invoke_graph, make_graph_coder, make_tool_call_xml
@@ -168,9 +170,8 @@ def run_turn(
     register_runner(session_id, runner)
 
     records: list[dict] = []
-    real_run = subprocess.run
 
-    def recording_run(args, *rest, **kwargs):
+    def recording(real_run, args, *rest, **kwargs):
         argv = list(args) if isinstance(args, (list, tuple)) else [str(args)]
         records.append({
             "argv": argv,
@@ -180,9 +181,9 @@ def run_turn(
         return real_run(args, *rest, **kwargs)
 
     try:
-        # `aicoder.verification.runner.subprocess` IS the stdlib module, so
-        # this records every subprocess spawned anywhere during the turn.
-        with patch("aicoder.verification.runner.subprocess.run", side_effect=recording_run):
+        # The checks, and every `subprocess.run` anywhere during the turn.
+        with (patch("aicoder.verification.runner.run_tree", side_effect=partial(recording, run_tree)),
+              patch("subprocess.run", side_effect=partial(recording, subprocess.run))):
             result = invoke_graph(coder, task, mode=mode, max_loops=max_loops)
     finally:
         unregister_runner(session_id)

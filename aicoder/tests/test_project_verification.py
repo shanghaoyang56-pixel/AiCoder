@@ -25,6 +25,7 @@ from unittest.mock import patch
 
 from aicoder.approval import ApprovalController, AutoApprovalSettings
 from aicoder.permission_service import evaluate_command
+from aicoder.process_tree import run_tree
 from aicoder.shell_policy import RiskLevel, assess_argv
 from aicoder.tools.result import file_digest
 from aicoder.verification import report
@@ -179,7 +180,7 @@ class TestPlannerPerProject:
             "both the .tsx and the .ts are covered by ONE check"
         assert syntax.required and tsc.required
 
-        real_run, seen = subprocess.run, []
+        real_run, seen = run_tree, []
 
         def tsc_fails(args, *rest, **kwargs):
             seen.append(Path(kwargs["cwd"]))
@@ -191,7 +192,7 @@ class TestPlannerPerProject:
                 )
             return real_run(args, *rest, **kwargs)
 
-        with patch("aicoder.verification.runner.subprocess.run", side_effect=tsc_fails):
+        with patch("aicoder.verification.runner.run_tree", side_effect=tsc_fails):
             results = run_verification_tasks([syntax, tsc], root=str(tmp_path)).results
         syntax, failed = results
         assert seen == [tmp_path, tmp_path / "aicoder-tui"]
@@ -331,7 +332,7 @@ class TestPreflightOfProjectToolchains:
         monkeypatch.setattr(shutil, "which", lambda name, *a, **k: None if name == "java" else sys.executable)
         task = maven_task([sys.executable, "-c", "raise SystemExit(1)"], tmp_path)
 
-        with patch("aicoder.verification.runner.subprocess.run") as run:
+        with patch("aicoder.verification.runner.run_tree") as run:
             result = run_verification_tasks([task], root=str(tmp_path)).results[0]
         run.assert_not_called(), "without a JDK nothing is started"
         assert (result.status, result.reason) == ("error", "interpreter_missing")
@@ -347,7 +348,7 @@ class TestPreflightOfProjectToolchains:
     def test_typescript_not_installed_is_an_environment_error(self, tmp_path):
         task = VerificationTask(task_id="type_check", name="t", tool="node",
                                 argv=[sys.executable, TSC, "--noEmit"], cwd=str(tmp_path), needs=(TSC,))
-        with patch("aicoder.verification.runner.subprocess.run") as run:
+        with patch("aicoder.verification.runner.run_tree") as run:
             result = run_verification_tasks([task], root=str(tmp_path)).results[0]
         run.assert_not_called()
         assert (result.status, result.reason) == ("error", "tool_missing")
@@ -634,14 +635,14 @@ class TestW3_1_RealTypecheckAndSyntaxCheck:
                 return run_verification_tasks(rebound, root=str(REPO)).results
 
             tsc_cwds: list[str] = []
-            real_run = subprocess.run
+            real_run = run_tree
 
             def counting(args, *rest, **kwargs):
                 if TSC in args:
                     tsc_cwds.append(kwargs["cwd"])
                 return real_run(args, *rest, **kwargs)
 
-            with patch("aicoder.verification.runner.subprocess.run", side_effect=counting):
+            with patch("aicoder.verification.runner.run_tree", side_effect=counting):
                 ts_broken, python_broken = run("ts"), run("python")
         finally:
             for rel in PROBES:

@@ -13,7 +13,6 @@ Two layers:
 from __future__ import annotations
 
 import json
-import subprocess
 import sys
 from pathlib import Path
 from unittest.mock import patch
@@ -32,6 +31,7 @@ from aicoder.harness.completion import (
     evaluate_completion,
 )
 from aicoder.harness.result import TERMINAL_STATUSES, RunStatus
+from aicoder.process_tree import run_tree
 from aicoder.runners import _run_registry, _runner_registry
 from aicoder.tests import run_harness as h
 from aicoder.tests.conftest import make_tool_call_xml
@@ -311,7 +311,7 @@ def digest(path) -> str:
 
 def counting_py_compile():
     """Patch target: records every verification subprocess, runs it for real."""
-    return patch("aicoder.verification.runner.subprocess.run", wraps=subprocess.run)
+    return patch("aicoder.verification.runner.run_tree", wraps=run_tree)
 
 
 def py_compile_calls(spy) -> int:

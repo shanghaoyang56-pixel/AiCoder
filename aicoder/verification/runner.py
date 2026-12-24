@@ -34,6 +34,7 @@ import tempfile
 import time
 from pathlib import Path
 
+from ..process_tree import run_tree
 from . import report
 from .types import VerificationResult, VerificationRound, VerificationTask
 
@@ -92,10 +93,11 @@ def _run_single_task(
         # Fixed argv (resolved executable + exact arguments), never a shell.
         # A check never reads stdin: with the backend's own (a pipe with a
         # read pending on it in --serve mode) it would hang on Windows.
-        proc = subprocess.run(
+        # A check that overruns ends with everything it started (Maven's test
+        # JVM, pytest's children).
+        proc = run_tree(
             argv,
             shell=False,
-            capture_output=True,
             encoding="utf-8",
             errors="replace",
             timeout=task.timeout_ms / 1000,
@@ -140,7 +142,7 @@ def _run_single_task(
         duration_ms = int((time.monotonic() - start) * 1000)
         return VerificationResult(
             status="error", duration_ms=duration_ms, reason="timeout",
-            error_message=f"Timeout after {task.timeout_ms}ms", **base,
+            error_message=f"Timeout after {task.timeout_ms}ms; the check was stopped", **base,
         )
     except OSError as exc:
         duration_ms = int((time.monotonic() - start) * 1000)
