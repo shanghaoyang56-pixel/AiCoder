@@ -773,6 +773,9 @@ layer enforces; the model is never its own permission administrator.
   one in every mode. They are now auto-approved only for plain paths inside the
   workspace (and, for writes, not protected), read from the directory the shell
   is really in. A path with quotes, `~`, a variable or a glob asks first
+- **Calls of one round could run out of order**: those that needed the user's
+  approval ran after all the others, so `cd sub` + `touch x` made the file in
+  the wrong directory. They now run in the order the model made them
 
 **What the first Linux run found** (CI on the pushed tree, 2026-12-24: 9
 failures, 2272 passed — none of it reachable from the Windows machine the

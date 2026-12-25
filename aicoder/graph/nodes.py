@@ -705,8 +705,10 @@ def permission_node(state: AgentGraphState) -> dict[str, Any]:
     pending = state.get("pending_tool_calls", [])
     mode = state.get("mode", "act")
 
-    needs_approval: list[dict] = []
-    approved: list[dict] = []
+    # Both by position in the round: the calls run in the order the model made
+    # them (`cd sub`, then `touch x`), whoever approved them.
+    needs_approval: list[tuple[int, dict]] = []
+    approved: dict[int, dict] = {}
     new_obs: list[dict[str, Any]] = []
 
     # W5 / H14: operations whose start the journal recorded before an
@@ -714,7 +716,7 @@ def permission_node(state: AgentGraphState) -> dict[str, Any]:
     # not asked again — everything else that needs the user is.
     authorized: dict[str, str] = (state.get("recovery") or {}).get("authorized") or {}
 
-    for tc in pending:
+    for position, tc in enumerate(pending):
         decision = evaluate_permission(
             mode,
             tc["name"],
@@ -742,11 +744,11 @@ def permission_node(state: AgentGraphState) -> dict[str, Any]:
         if decision.behavior == "ask":
             op_id = str(tc.get("tool_call_id") or "")
             if op_id in authorized and authorized[op_id] == params_digest(tc.get("params")):
-                approved.append({**tc, "_approval": "recorded"})
+                approved[position] = {**tc, "_approval": "recorded"}
             else:
-                needs_approval.append(tc)
+                needs_approval.append((position, tc))
         else:
-            approved.append({**tc, "_approval": "policy"})
+            approved[position] = {**tc, "_approval": "policy"}
 
     if needs_approval:
         from contextlib import nullcontext
@@ -755,7 +757,7 @@ def permission_node(state: AgentGraphState) -> dict[str, Any]:
 
         # W4 / H10: the time the user takes to decide is not the run's.
         budget = _budget(state)
-        for tc in needs_approval:
+        for position, tc in needs_approval:
             handler = coder.tool_coordinator.get(tc["name"])
             desc = handler.description(tc) if handler and hasattr(handler, "description") else tc["name"]
             # a shell command's title is the command itself — no dict repr under it
@@ -768,7 +770,7 @@ def permission_node(state: AgentGraphState) -> dict[str, Any]:
                     params_preview=params_preview,
                 )
             if ok:
-                approved.append({**tc, "_approval": "user"})
+                approved[position] = {**tc, "_approval": "user"}
             else:
                 # W6 / H16: a run with nobody to ask (``aicoder exec``) was
                 # not rejected by a user — nobody decided.  The observation,
@@ -792,7 +794,7 @@ def permission_node(state: AgentGraphState) -> dict[str, Any]:
                 _record_permission_refusal(state, tc, why, UNATTENDED if unattended else "user_rejected")
 
     result: dict[str, Any] = {
-        "pending_tool_calls": approved,
+        "pending_tool_calls": [approved[position] for position in sorted(approved)],
     }
     # Record rejection as turn-scoped graph state. Do NOT set
     # tool_exec_state.did_reject_tool here: the executor-level flag would
