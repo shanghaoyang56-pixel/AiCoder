@@ -776,6 +776,12 @@ layer enforces; the model is never its own permission administrator.
 - **Calls of one round could run out of order**: those that needed the user's
   approval ran after all the others, so `cd sub` + `touch x` made the file in
   the wrong directory. They now run in the order the model made them
+- **A change nobody checked was reported as "all required checks passed"**: no
+  check applies to a `.go` or `.yaml` file, so nothing was missing. Such a run
+  now ends `unverified / no_applicable_check` (exit code 4, no auto-commit), also
+  when other files of the run passed theirs. A run that changed only documents
+  (`.md`, `.rst`, `.txt`) still succeeds, as `documents_only`, and says that
+  nothing was checked
 
 **What the first Linux run found** (CI on the pushed tree, 2026-12-24: 9
 failures, 2272 passed — none of it reachable from the Windows machine the

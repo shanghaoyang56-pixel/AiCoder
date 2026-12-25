@@ -179,8 +179,36 @@ class TestEvidenceIsVersionBound:
         verdict = judge(view(on_disk={"calc.py": ""}, checks=[PASS]))
         assert verdict.status == "unverified"
 
-    def test_non_python_change_needs_no_syntax_check(self):
+    def test_a_document_needs_no_check_and_none_is_claimed(self):
         verdict = judge(view(changed_files={"notes.txt": "t1"}, on_disk={"notes.txt": "t1"}))
+        assert (verdict.status, verdict.finish_reason) == ("succeeded", "documents_only")
+        assert "未经检查" in verdict.reason and "notes.txt" in verdict.reason
+
+    @pytest.mark.parametrize("path", [
+        "main.go", "src/lib.rs", "deploy.yaml", "pyproject.toml", "Makefile", "requirements.txt",
+        "requirements/dev.txt", "CMakeLists.txt",
+    ])
+    def test_a_change_no_check_speaks_about_is_unverified(self, path):
+        verdict = judge(view(changed_files={path: "v1"}, on_disk={path: "v1"}))
+        assert (verdict.status, verdict.finish_reason) == ("unverified", "no_applicable_check")
+        assert path in verdict.reason and any(path in item for item in verdict.unmet)
+
+    def test_checked_files_do_not_vouch_for_an_unchecked_one(self):
+        both = {"calc.py": "v2", "main.go": "g1"}
+        verdict = judge(view(changed_files=both, on_disk=both, checks=[PASS]))
+        assert (verdict.status, verdict.finish_reason) == ("unverified", "no_applicable_check")
+        assert "calc.py" not in verdict.reason
+
+    def test_a_document_next_to_checked_code_is_named(self):
+        both = {"calc.py": "v2", "docs/README.md": "d1"}
+        verdict = judge(view(changed_files=both, on_disk=both, checks=[PASS]))
+        assert (verdict.status, verdict.finish_reason) == ("succeeded", "checks_passed")
+        assert "docs/README.md" in verdict.reason
+
+    def test_a_declared_check_that_covers_every_file_is_evidence(self):
+        go = {"main.go": "g1"}
+        passed = check("passed", files=go, task_id="go_test")
+        verdict = judge(view(required_checks=("go_test",), changed_files=go, on_disk=go, checks=[passed]))
         assert (verdict.status, verdict.finish_reason) == ("succeeded", "checks_passed")
 
     def test_evidence_lists_the_versions_it_is_about(self):
