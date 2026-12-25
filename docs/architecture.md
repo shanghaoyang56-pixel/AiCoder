@@ -93,10 +93,12 @@ flowchart TD
 | 致命错误、工具错误达到上限 | `failed` |
 | 模型还没说完成，某个预算先用完 | `budget_exhausted`（原因写明哪个维度） |
 | 要求的改动有证据支持，必需检查在最终版本上全部通过 | `succeeded / checks_passed` |
+| 只改动了文档（`.md`、`.rst`、`.txt`），没有可检查的内容 | `succeeded / documents_only`，原因写明未经检查 |
 | 关键操作被拒绝且没有可行替代 | `blocked` |
 | 必需检查失败，还有修复轮 | `running`（提醒模型去修） |
 | 要求改动但还没有改动，还有提醒次数 | `running` |
 | 缺少证据、证据失效、变更范围未知 | `unverified` |
+| 改动的代码、配置或未知类型文件没有任何适用的必需检查（例如 `.go`） | `unverified / no_applicable_check` |
 | 必需检查仍失败且超过修复上限，或“同一错误、工作区没变” | `failed / checks_failed` |
 | 要求的改动始终没有发生 | `failed / requirement_unmet` |
 | 被提醒后，模型以 `NO_CHANGE_NEEDED` 结尾说明请求不需要改动，且有人盯着（TUI、交互式 CLI） | `succeeded / answered` |

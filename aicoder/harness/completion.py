@@ -15,6 +15,9 @@ What counts as success is evidence, never the model's say-so:
   pass
 * a shell command may have changed anything, so an unknown change scope is
   never reported as verified
+* a changed file that no required check speaks about (``.go``, a config
+  file) was not verified, and is never reported as if it had been; only
+  documents need no check
 * a change that was required but never made is not a success, however the
   run ended
 
@@ -31,7 +34,7 @@ The decision table of docs/harness-roadmap.md §W2, evaluated top to bottom:
     asked to change, the model ends with
     DECLINE_MARKER and somebody is there    -> succeeded (answered)
     evidence missing / stale / scope
-    unknown                                 -> unverified
+    unknown / no check for a changed file   -> unverified
     required check still failing            -> failed
     change required, never made             -> failed
 
@@ -67,6 +70,7 @@ from ..verification.project import (
     ALL_DEFAULT_REQUIRED_CHECKS,
     CHECK_APPLIES_TO,
     check_applies,
+    is_document,
 )
 from .result import RunStatus
 
@@ -382,7 +386,8 @@ def evaluate_completion(view: RunView, policy: CompletionPolicy | None = None) -
     """Decide whether the run may end as a success, may continue, or ends
     for another reason."""
     policy = policy or CompletionPolicy()
-    ev = _final_evidence(view, tuple(view.required_checks or ()))
+    required = tuple(view.required_checks or ())
+    ev = _final_evidence(view, required)
 
     if view.cancelled:
         return _end(view, "cancelled", "user_cancelled", "运行被用户取消。", ev)
@@ -394,6 +399,11 @@ def evaluate_completion(view: RunView, policy: CompletionPolicy | None = None) -
     changed = dict(view.changed_files)
     never_changed = bool(view.expect_change) and not changed
     scope_unknown = view.unresolved_changes > 0
+    # Changed files no required check says anything about: a document has
+    # nothing to verify, everything else is a change nobody looked at.
+    unchecked = [p for p in sorted(changed) if not any(check_applies(c, p) for c in required)]
+    documents = [p for p in unchecked if is_document(p)]
+    unchecked = [p for p in unchecked if not is_document(p)]
     # Asked to make the change, the model said the request needs none. That
     # is an answer where somebody can see it; where nobody can (a task
     # submitted to `aicoder exec`, a benchmark run) it changes nothing. And
@@ -411,6 +421,7 @@ def evaluate_completion(view: RunView, policy: CompletionPolicy | None = None) -
         items += [f"必需检查未通过：{_describe(c)}" for c in ev.failing]
         items += [f"证据已失效，需要重验：{x}" for x in ev.stale]
         items += [f"缺少检查证据：{x}" for x in ev.missing]
+        items += [f"没有适用的必需检查：{p}" for p in unchecked]
         # A check that could not run says why — a missing environment is not
         # something a code change can fix, and the reader must see that.
         items += [
@@ -442,8 +453,12 @@ def evaluate_completion(view: RunView, policy: CompletionPolicy | None = None) -
         return _end(view, "succeeded", "answered", "模型说明这次请求不需要改动代码；没有文件被改。", ev)
 
     if not unmet_items():
+        if changed and len(documents) == len(changed):
+            return _end(view, "succeeded", "documents_only",
+                        f"只改动了文档，没有适用的检查，内容未经检查：{_names(documents)}。", ev)
         if changed:
-            return _end(view, "succeeded", "checks_passed", "所有必需检查在最终版本上通过。", ev)
+            note = f"文档未经检查：{_names(documents)}。" if documents else ""
+            return _end(view, "succeeded", "checks_passed", "所有必需检查在最终版本上通过。" + note, ev)
         return _end(view, "succeeded", "answered", "模型已作答，本任务不要求修改文件。", ev)
 
     if view.rejections:
@@ -506,11 +521,20 @@ def evaluate_completion(view: RunView, policy: CompletionPolicy | None = None) -
             view, "unverified", "evidence_missing",
             "缺少检查证据，无法确认改动可用：" + "、".join(ev.missing), ev, unmet=unmet_items(),
         )
+    if scope_unknown:
+        return _end(
+            view, "unverified", "unknown_change_scope",
+            f"{view.unresolved_changes} 项操作的变更范围未知（Shell 命令，或结果无法核实的中断操作）。",
+            ev, unmet=unmet_items(),
+        )
     return _end(
-        view, "unverified", "unknown_change_scope",
-        f"{view.unresolved_changes} 项操作的变更范围未知（Shell 命令，或结果无法核实的中断操作）。",
-        ev, unmet=unmet_items(),
+        view, "unverified", "no_applicable_check",
+        f"有改动没有适用的必需检查，未经验证，请人工复核：{_names(unchecked)}。", ev, unmet=unmet_items(),
     )
+
+
+def _names(paths: list[str], limit: int = 5) -> str:
+    return "、".join(paths[:limit]) + (f" 等 {len(paths)} 个文件" if len(paths) > limit else "")
 
 
 def _budget_reason(view: RunView, stop: str, tail: str) -> str:

@@ -27,6 +27,7 @@ repository scripts are out of scope.
 from __future__ import annotations
 
 import os
+import re
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -95,6 +96,19 @@ def kind_of(path: str) -> str:
     """Project kind of *path* by its suffix — ``""`` for files we know no check for."""
     name = path.replace("\\", "/").rsplit("/", 1)[-1]
     return _MARKER_KIND.get(name) or SUFFIX_KIND.get(os.path.splitext(name)[1].lower(), "")
+
+
+#: Prose: there is nothing in it a check could verify.
+_DOCUMENT_SUFFIXES = (".md", ".markdown", ".rst", ".txt")
+#: ``.txt`` files that a build reads.
+_BUILD_TEXT = re.compile(r"(^|/)(requirements[^/]*/[^/]+|(requirements|constraints)[^/]*|cmakelists)\.txt$")
+
+
+def is_document(path: str) -> bool:
+    """A change to *path* is done without a check; any other file that no
+    check speaks about — code, configuration, an unknown type — is not."""
+    name = path.replace("\\", "/").lower()
+    return name.endswith(_DOCUMENT_SUFFIXES) and not _BUILD_TEXT.search(name)
 
 
 def is_code(path: str) -> bool:
