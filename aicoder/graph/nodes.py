@@ -699,6 +699,7 @@ def permission_node(state: AgentGraphState) -> dict[str, Any]:
         return {}
 
     from ..permission_service import evaluate as evaluate_permission
+    from ..tools.shell_session import session_cwd
 
     approval = getattr(coder, "_approval", None)
     pending = state.get("pending_tool_calls", [])
@@ -720,6 +721,7 @@ def permission_node(state: AgentGraphState) -> dict[str, Any]:
             tc.get("params"),
             approval=approval,
             root=getattr(coder, "root", None),
+            cwd=session_cwd(coder),
         )
         if decision.behavior == "deny":
             new_obs.append({
@@ -859,6 +861,28 @@ def _record_effects(coder, effects) -> int:
     return touched.apply_effects(effects)
 
 
+def _no_longer_auto_approved(state: AgentGraphState, coder, tc: dict) -> str:
+    """Why a shell command the policy let through must not run after all.
+
+    A round's calls are judged together, before the first one runs.  An
+    earlier one may since have moved the shell (``cd ..``) or put a symlink
+    in the way, so that this one would act somewhere else.
+    """
+    if tc.get("name") != "run_shell" or tc.get("_approval") != "policy":
+        return ""
+    from ..permission_service import evaluate
+    from ..tools.shell_session import session_cwd
+
+    decision = evaluate(
+        state.get("mode", "act"), "run_shell", tc.get("params"),
+        approval=getattr(coder, "_approval", None), root=getattr(coder, "root", None), cwd=session_cwd(coder),
+    )
+    if decision.behavior == "allow":
+        return ""
+    return ("Not executed: an earlier command in this round changed where this one would act, "
+            "so it needs an approval now. Send it again on its own if it is still wanted.")
+
+
 def execute_tool_node(state: AgentGraphState) -> dict[str, Any]:
     """Execute approved tool calls via the existing ToolExecutor."""
     coder = _get_coder(state)
@@ -870,6 +894,7 @@ def execute_tool_node(state: AgentGraphState) -> dict[str, Any]:
         return {}
 
     from ..tools.result import ToolCall as TC
+    from ..tools.result import ToolResult
 
     observations: list[dict[str, Any]] = list(state.get("tool_observations", []))
     executed: list[dict[str, Any]] = []  # what this node really ran (W4)
@@ -975,7 +1000,11 @@ def execute_tool_node(state: AgentGraphState) -> dict[str, Any]:
         tool_call.params = tc.get("params", {})
         tool_call.id = str(tc.get("tool_call_id") or "")
         tool_call.approval = str(tc.get("_approval") or "")
-        result = coder.tool_executor.execute(tool_call, skip_permission=True)
+        moved = _no_longer_auto_approved(state, coder, tc)
+        if moved:
+            result = ToolResult.blocked(tc_name, moved)
+        else:
+            result = coder.tool_executor.execute(tool_call, skip_permission=True)
 
         effects = _result_effects(result)
         obs: dict[str, Any] = {

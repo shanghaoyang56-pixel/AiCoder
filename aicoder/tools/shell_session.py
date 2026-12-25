@@ -133,6 +133,13 @@ class SessionCommandResult:
         self.marker_seen = marker_seen
 
 
+def session_cwd(coder) -> str | None:
+    """Where *coder*'s next shell command will run; None before the first one
+    (the workspace root)."""
+    session = getattr(coder, "_shell_session", None)
+    return session.cwd if isinstance(session, ShellSession) else None
+
+
 def run_session_command(
     session: ShellSession,
     command: str,

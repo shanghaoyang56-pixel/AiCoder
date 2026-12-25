@@ -768,6 +768,11 @@ layer enforces; the model is never its own permission administrator.
   command may have changed is now on the run's record
 - **A verification check that timed out left its children running** (Maven's test
   JVM, pytest's subprocesses); on Windows it also waited for them. It now ends with its whole process tree, like a shell command
+- **`mkdir` and `touch` ran without a prompt anywhere on the disk** in act mode,
+  `.git/hooks` included, and `cat ~/.ssh/id_rsa` or `cat $HOME/...` ran without
+  one in every mode. They are now auto-approved only for plain paths inside the
+  workspace (and, for writes, not protected), read from the directory the shell
+  is really in. A path with quotes, `~`, a variable or a glob asks first
 
 **What the first Linux run found** (CI on the pushed tree, 2026-12-24: 9
 failures, 2272 passed — none of it reachable from the Windows machine the

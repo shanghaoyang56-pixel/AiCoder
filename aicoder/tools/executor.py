@@ -8,6 +8,7 @@ from ..permission_modes import FILE_EDIT_TOOLS
 from ..permission_service import PermissionDecision, evaluate
 from .handlers.base import ToolHandler
 from .result import ExecutionState, ToolCall, ToolResult
+from .shell_session import session_cwd
 
 DEFAULT_TOOL_TIMEOUT = 60
 MAX_TOOL_TIMEOUT = 600
@@ -369,6 +370,7 @@ class ToolExecutor:
             tool_call.params,
             approval=approval,
             root=getattr(coder, "root", None),
+            cwd=session_cwd(coder),
         )
         if decision.behavior != "ask":
             return decision

@@ -52,6 +52,7 @@ def evaluate(
     params: dict[str, Any] | None,
     approval: ApprovalController | None = None,
     root: str | None = None,
+    cwd: str | None = None,
 ) -> PermissionDecision:
     """Evaluate one tool request against every policy layer.
 
@@ -61,6 +62,7 @@ def evaluate(
         params: tool arguments (``command`` for run_shell, ``path`` for files).
         approval: the user's ApprovalController (tier settings), if loaded.
         root: workspace root, enables workspace path verification.
+        cwd: directory a run_shell command will run in (default: the root).
 
     Returns:
         A :class:`PermissionDecision` — never raises on bad input.
@@ -104,7 +106,7 @@ def evaluate(
                 RiskLevel.HIGH,
             )
         if tool_name == "run_shell":
-            verdict = assess(params.get("command", ""), ws_root)
+            verdict = assess(params.get("command", ""), ws_root, cwd)
             if verdict.blocked:
                 return PermissionDecision(
                     False, False, f"[SECURITY] {verdict.reasons[0]}", RiskLevel.CRITICAL
@@ -134,7 +136,7 @@ def evaluate(
     # ---- act mode ----
     if tool_name == "run_shell":
         command = (params.get("command") or "").strip()
-        verdict = assess(command, ws_root)
+        verdict = assess(command, ws_root, cwd)
         if verdict.blocked:
             return PermissionDecision(
                 False, False, f"[SECURITY] {verdict.reasons[0]}", RiskLevel.CRITICAL
@@ -149,7 +151,7 @@ def evaluate(
         # A HIGH (dangerous) verdict still routes through the controller so
         # block_dangerous_cmds and yolo keep their documented semantics.
         if approval is not None:
-            ok, reason = approval.should_auto_approve(tool_name, params, root=root)
+            ok, reason = approval.should_auto_approve(tool_name, params, root=root, cwd=cwd)
             if ok:
                 return PermissionDecision(True, False, reason, verdict.level)
             return PermissionDecision(False, True, reason or "requires approval", verdict.level)
