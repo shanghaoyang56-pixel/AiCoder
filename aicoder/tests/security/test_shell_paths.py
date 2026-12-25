@@ -124,22 +124,48 @@ def test_a_call_judged_before_the_shell_moved_is_judged_again(root):
     assert _no_longer_auto_approved({"mode": "act"}, coder, {**call, "_approval": "user"}) == ""
 
 
-@posix
-def test_a_round_that_moves_the_shell_first(root):
-    from aicoder.graph.nodes import execute_tool_node, permission_node
-
+def _coder_whose_user_says_yes(root):
     coordinator = ToolCoordinator()
     coordinator.register(RunShellHandler())
     coder = SimpleNamespace(root=str(root), io=_IO(), _approval=None, tool_coordinator=coordinator,
                             cur_messages=[], tool_exec_state=ExecutionState(mode="act"))
-    coder.io.confirm_ask = lambda *_a, **_k: True   # the user approves the `cd`
+    coder.io.confirm_ask = lambda *_a, **_k: True
     coder.tool_executor = ToolExecutor(coordinator, coder)
-    state = {"_coder": coder, "mode": "act", "session_id": "shell-paths", "pending_tool_calls": [
-        {"name": "run_shell", "params": {"command": c}, "tool_call_id": c} for c in ("cd ..", "touch stray")
+    return coder
+
+
+def _round(coder, *commands):
+    return {"_coder": coder, "mode": "act", "session_id": "shell-paths", "pending_tool_calls": [
+        {"name": "run_shell", "params": {"command": c}, "tool_call_id": c} for c in commands
     ]}
-    state["pending_tool_calls"] = sorted(
-        permission_node(state)["pending_tool_calls"], key=lambda c: c["tool_call_id"])   # `cd` runs first
+
+
+@posix
+def test_a_round_that_moves_the_shell_first(root):
+    from aicoder.graph.nodes import execute_tool_node, permission_node
+
+    coder = _coder_whose_user_says_yes(root)
+    state = _round(coder, "cd ..", "touch stray")
+    state.update(permission_node(state))
     seen = {o["tool_call_id"]: o for o in execute_tool_node(state)["tool_observations"]}
     assert seen["cd .."]["success"], seen
     assert not seen["touch stray"]["success"] and "Not executed" in seen["touch stray"]["error"]
     assert not (root.parent / "stray").exists()
+
+
+@posix
+def test_a_round_runs_in_the_order_it_was_made(root):
+    """`cd` needs an approval, `touch` does not: that must not change the order."""
+    from aicoder.graph.nodes import execute_tool_node, permission_node
+
+    coder = _coder_whose_user_says_yes(root)
+    commands = ["touch first", "cd sub", "touch x", "cd ..", "touch last"]
+    state = _round(coder, *commands)
+    state.update(permission_node(state))
+    calls = state["pending_tool_calls"]
+    assert [c["tool_call_id"] for c in calls] == commands
+    assert [c["_approval"] for c in calls] == ["policy", "user", "policy", "user", "policy"]
+    observations = execute_tool_node(state)["tool_observations"]
+    assert all(o["success"] for o in observations), observations
+    assert (root / "sub" / "x").exists() and not (root / "x").exists()
+    assert (root / "first").exists() and (root / "last").exists()
