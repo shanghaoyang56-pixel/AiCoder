@@ -809,6 +809,10 @@ layer enforces; the model is never its own permission administrator.
   before it (an assertion, a removed test, a skip mark, `conftest.py`) now ends
   `unverified / tests_changed` when its checks pass. Adding tests is fine;
   `--allow-test-changes` is for tasks that are meant to alter them
+- **Costs were shown a million times too small** (`$0.0000`): a price per token
+  was read as one per million. The cost cap of A/B experiments
+  (`max_total_usd`) never took effect for the same reason. Cached input is now
+  counted at its own price
 
 **What the first Linux run found** (CI on the pushed tree, 2026-12-24: 9
 failures, 2272 passed — none of it reachable from the Windows machine the
