@@ -232,27 +232,27 @@ class TestAttributable:
 
 
 class TestShellDiffInARun:
-    def test_any_other_write_command_reports_the_diff_and_keeps_the_unknown_marker(self, tmp_path):
+    def test_any_other_write_command_reports_the_diff_and_what_was_not_seen(self, tmp_path):
         root = w.workspace(tmp_path, "echo", {"calc.py": GOOD})
         result = run_shell(root, "echo hi > out.txt")
         actions = sorted((e["action"], e["path"]) for e in effects_of(root))
-        assert actions == [("created", "out.txt"), ("unknown", "")], result.reason
+        assert actions == [("created", "out.txt"), ("unseen", "")], result.reason
         created = next(e for e in effects_of(root) if e["path"] == "out.txt")
         assert created["after"] == w.digest(root / "out.txt") and created["before"] == ""
         assert "out.txt" in result.changed_files
-        assert result.unresolved_changes == 1          # git cannot see everything this command did
-        assert (result.status, result.finish_reason) == ("unverified", "unknown_change_scope")
+        assert (result.unresolved_changes, result.unseen_commands) == (0, 1)
+        assert (result.status, result.finish_reason) == ("succeeded", "documents_only")
+        assert "未核实" in result.reason               # git cannot see everything this command did
 
-    def test_a_command_with_no_visible_effect_still_reports_its_unknown_scope(self, tmp_path):
+    def test_a_command_with_no_visible_effect_still_leaves_its_mark(self, tmp_path):
         """The ledger counts an empty change set as "nothing" by length; the
-        unknown-scope counter must not disappear with it."""
+        counter of commands must not disappear with it."""
         root = w.workspace(tmp_path, "cd", {"calc.py": GOOD})
         (root / "sub").mkdir()
         result = run_shell(root, "cd sub")
-        assert [e["action"] for e in effects_of(root)] == ["unknown"]
+        assert [e["action"] for e in effects_of(root)] == ["unseen"]
         assert result.changed_files == {}
-        assert result.unresolved_changes == 1
-        assert any("范围未知" in item for item in result.unmet), result.unmet
+        assert (result.unresolved_changes, result.unseen_commands) == (0, 1)
         assert [f["payload"]["finish_reason"] for f in h.finished(root)] == ["requirement_unmet"]  # no change made either
 
     def test_a_read_only_command_has_no_effects(self, tmp_path):

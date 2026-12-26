@@ -123,5 +123,5 @@ stream.problems                       # anything that broke the contract
 - 先看最后一行是不是 `run_finished`，再看它的 `status`；不要从退出码反推状态以外的信息。
 - 退出码 2 表示什么都没跑；这时标准输出为空。
 - `blocked / approval_unavailable` 说明这次任务需要的权限比命令行给的多；换 `--approve` 档位重跑，或者改由可以回答的人来跑。
-- `unverified` 表示改动没有拿到完整证据（比如 Shell 命令改了文件而范围未知），不是“失败”，也不能交付。
+- `unverified` 表示改动没有拿到完整证据（比如不在 Git 仓库里运行过 Shell 命令，范围未知），不是“失败”，也不能交付。
 - 要请运行停止就写它的停止文件（`--stop-file`），等它自己以 `cancelled` 结束（退出码 6）。宽限时间过了才结束进程的，流里没有终态——这一次是被调用方结束的，不是 Python 报告的取消，由调用方自己记录并写明是怎么停的。

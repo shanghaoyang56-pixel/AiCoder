@@ -134,6 +134,19 @@ def test_decision_table(title, view_kw, checks, status, finish_reason):
         assert verdict.status in TERMINAL_STATUSES
 
 
+@pytest.mark.parametrize("state, checks, outcome", [
+    ({}, [PASS], ("succeeded", "checks_passed")),
+    (dict(changed_files={}, on_disk={}, expect_change=False), [], ("succeeded", "answered")),
+    (dict(changed_files={"m.go": "1"}, on_disk={"m.go": "1"}), [], ("unverified", "no_applicable_check")),
+    (dict(unresolved_changes=1), [PASS], ("unverified", "unknown_change_scope")),
+    (dict(changed_files={}, on_disk={}, nudges_used=9), [], ("failed", "requirement_unmet")),
+])
+def test_a_shell_command_git_accounts_for_is_reported_and_decides_nothing(state, checks, outcome):
+    verdict = judge(view(checks=checks, unseen_commands=2, **state))
+    assert (verdict.status, verdict.finish_reason) == outcome
+    assert ("2 条 Shell 命令" in verdict.reason) == (verdict.status == "succeeded")
+
+
 def test_an_unknown_scope_is_not_blamed_on_a_shell_command():
     """W8: an unresolved change is a shell command — or an operation the
     process was interrupted on, whose outcome could not be verified (W5).
@@ -482,7 +495,7 @@ class TestADeclineIsAnAnswerOnlyWhereSomebodySeesIt:
 # Small programs a shell command can run to rewrite calc.py behind the
 # verifier's back (the escape sequences are Python source, written verbatim).
 BREAKER = "open('calc.py', 'w').write('def add(:\\n')\n"
-VALIDATOR = "open('calc.py', 'w').write('def add(a, b):\\n    return a + b\\n')\n"
+VALIDATOR = "open('calc.py', 'w').write('def add(a, b):\\n    return b + a\\n')\n"
 
 
 class TestW2_3_StaleEvidenceAndMissingEnvironment:
@@ -514,20 +527,21 @@ class TestW2_3_StaleEvidenceAndMissingEnvironment:
         }
         # W3: a failed check also says WHAT failed — the syntax error in calc.py
         assert check["failures"][0]["test"] == "calc.py" and check["preexisting"] == []
-        assert result.unresolved_changes == 1
+        assert (result.unresolved_changes, result.unseen_commands) == (0, 1)
         assert result.commit == "" and "status is failed" in result.commit_skipped
         one_terminal(tmp_path, "failed")
 
-    def test_verified_rewrite_by_shell_still_cannot_be_committed(self, tmp_path):
+    def test_verified_rewrite_by_shell_succeeds_and_is_committed(self, tmp_path):
         coder, result, checks = self._after_passed_check_a_shell_command_rewrites_the_file(tmp_path, VALIDATOR)
 
         assert checks == 2
-        assert (result.status, result.finish_reason) == ("unverified", "unknown_change_scope")
+        assert (result.status, result.finish_reason) == ("succeeded", "checks_passed")
+        assert "未核实" in result.reason
         assert result.checks[0]["status"] == "passed" and result.checks[0]["files"] == {
             "calc.py": digest(tmp_path / "calc.py"),
         }
-        assert result.commit == "" and "scope is unknown" in result.commit_skipped
-        one_terminal(tmp_path, "unverified")
+        assert result.commit and result.commit_skipped == ""
+        one_terminal(tmp_path, "succeeded")
 
     def test_check_environment_removed(self, tmp_path):
         h.init_git(tmp_path, {"calc.py": h.GOOD})
@@ -545,13 +559,10 @@ class TestW2_3_StaleEvidenceAndMissingEnvironment:
         assert result.commit == "", result.commit_skipped
         one_terminal(tmp_path, "unverified")
 
-    def test_nothing_is_committed_on_either_path(self, tmp_path):
-        for script, status in ((BREAKER, "failed"), (VALIDATOR, "unverified")):
-            root = tmp_path / status
-            root.mkdir()
-            self._after_passed_check_a_shell_command_rewrites_the_file(root, script)
-            first_commit = h.git(root, "log", "--format=%H", "--reverse").splitlines()[0]
-            assert h.head(root) == first_commit, "the agent never commits here"
+    def test_a_broken_rewrite_is_not_committed(self, tmp_path):
+        self._after_passed_check_a_shell_command_rewrites_the_file(tmp_path, BREAKER)
+        first_commit = h.git(tmp_path, "log", "--format=%H", "--reverse").splitlines()[0]
+        assert h.head(tmp_path) == first_commit
 
 
 class TestW2_4_EveryEndingHasAStatusAndExactlyOneTerminalEvent:

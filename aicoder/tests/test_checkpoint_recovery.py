@@ -329,7 +329,7 @@ class TestTheJournalInARun:
         text = json.dumps(checkpoints)
         assert "sk-not-to-be-kept" not in text and "api_key" not in text
         assert set(checkpoints[0]) == {"run_id", "last_event_seq", "iteration", "phase", "versions",
-                                       "unresolved", "budget_used", "stall", "ops", "checkpoints"}
+                                       "unresolved", "unseen", "budget_used", "stall", "ops", "checkpoints"}
         assert set(next(iter(checkpoints[0]["ops"].values()))) == {
             "tool", "state", "iteration", "step_id", "seq_call", "seq_started", "seq_result", "seq_skipped"}
         assert "unrelated.txt" not in text and list(checkpoints[-1]["versions"]) == ["notes.txt"]

@@ -281,7 +281,7 @@ class AgentAppRunner:
         )
         touched = getattr(coder, "touched", None)
         if isinstance(touched, TouchedFiles):
-            attach_workspace(result, dict(touched.versions), touched.unresolved)
+            attach_workspace(result, dict(touched.versions), touched.unresolved, touched.unseen)
         # What the attempt consumed before it stopped is still real usage.
         store = getattr(run, "step_store", None)
         events = getattr(getattr(store, "event_store", None), "all_events", list)() or []
@@ -361,7 +361,8 @@ class AgentAppRunner:
         )
         touched = getattr(coder, "touched", None)
         if isinstance(touched, TouchedFiles):
-            touched.restore(plan.left_on_disk(), plan.progress.unresolved + len(plan.unknown))
+            touched.restore(plan.left_on_disk(), plan.progress.unresolved + len(plan.unknown),
+                            plan.progress.unseen)
 
     @staticmethod
     def _guard_for(coder, plan: "RecoveryPlan | None") -> CheckpointGuard:
@@ -455,6 +456,7 @@ def _carried_progress(plan: "RecoveryPlan | None") -> Progress:
     return Progress(
         versions={path: entry["digest"] for path, entry in left.items()},
         unresolved=plan.progress.unresolved + len(plan.unknown),
+        unseen=plan.progress.unseen,
     )
 
 

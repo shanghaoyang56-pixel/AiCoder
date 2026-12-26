@@ -166,8 +166,8 @@ def _run_shell_impl(tool_call: ToolCall, coder) -> ToolResult:
     )
 
     # 效果：只读命令没有；其余命令报告执行前后差异扫到的真实效果（W5 / H13）。
-    # git 看不到的不冒充：除“整件事就是改工作区文件”的命令外，仍保留一条
-    # unknown 效果，由 ledger 记为“待核对”，不算有效变更。
+    # git 看不到的不冒充：除“整件事就是改工作区文件”的命令外，另留一条标记——
+    # git 说得清工作区改动的记 unseen（只提示），说不清的记 unknown（不报成功）。
     effects = _shell_effects(command, coder, level)
     if result.exit_code == 0:
         return ToolResult.ok("run_shell", output, effects=effects)
@@ -188,7 +188,7 @@ def _shell_effects(command: str, coder, level) -> list:
 
     A read-only command: nothing.  Otherwise the visible diff between a scan
     taken just before the command and one taken right after — a real effect
-    for every file git saw change — plus the "scope unknown" marker unless
+    for every file git saw change — plus a marker for what it did not, unless
     the command is one whose whole effect IS such a diff (``mkdir`` /
     ``touch`` inside the workspace).  Without a run (a direct executor call,
     no journal) the marker alone is reported, as before W5.

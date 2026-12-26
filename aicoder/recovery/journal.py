@@ -38,7 +38,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from ..events.types import DURABLE_KINDS
-from ..tools.result import FileEffect, digest_bytes, file_digest, unknown_scope_effect
+from ..tools.result import FileEffect, digest_bytes, file_digest, unknown_scope_effect, unseen_scope_effect
 from ..workspace import baseline as workspace_baseline
 from ..workspace.baseline import WorkspaceBaseline
 
@@ -210,8 +210,9 @@ class OperationJournal:
 
     def after_shell(self, command: str, level) -> list[FileEffect]:
         """What the command visibly changed, for the ledger.  A diff git can
-        see is reported as real effects; the "scope unknown" marker stays
-        unless the command is one whose whole effect IS such a diff."""
+        see is reported as real effects.  Unless the command is one whose
+        whole effect IS such a diff, a marker says what is left open: "unseen"
+        when git accounts for everything it watches, "unknown" when not."""
         before, self._shell_before = self._shell_before, None
         if before is None or not before.git:
             return [unknown_scope_effect("run_shell")]
@@ -220,8 +221,10 @@ class OperationJournal:
         except Exception:
             return [unknown_scope_effect("run_shell")]
         effects = workspace_baseline.shell_effects(before, after)
-        if after.head != before.head or not workspace_baseline.attributable(command, level, self.root):
-            effects.append(unknown_scope_effect("run_shell"))
+        whole = after.head == before.head and workspace_baseline.attributable(command, level, self.root)
+        if not whole:
+            seen = workspace_baseline.accounted_for(before, after)
+            effects.append((unseen_scope_effect if seen else unknown_scope_effect)("run_shell"))
         return effects
 
     # -- progress -------------------------------------------------------------
@@ -331,6 +334,7 @@ class Progress:
     stall: dict = field(default_factory=dict)
     versions: dict[str, str] = field(default_factory=dict)  # path -> digest after the last confirmed write
     unresolved: int = 0
+    unseen: int = 0
     verification: dict[int, list[dict]] = field(default_factory=dict)  # iteration -> results
     baselines: dict[str, dict] = field(default_factory=dict)  # W3: pre-run test results
     rejected: list[dict] = field(default_factory=list)
@@ -350,6 +354,7 @@ class Progress:
         return {
             "run_id": self.run_id, "last_event_seq": self.last_event_seq, "iteration": self.iteration,
             "phase": self.phase, "versions": dict(self.versions), "unresolved": self.unresolved,
+            "unseen": self.unseen,
             "budget_used": dict(self.budget_used), "stall": dict(self.stall),
             "ops": {op_id: op.summary() for op_id, op in self.ops.items()},
             "checkpoints": self.checkpoints + 1,
@@ -363,6 +368,7 @@ class Progress:
                 checkpoints=int(d.get("checkpoints", 0) or 0))
         p.versions = {k: str(v) for k, v in (d.get("versions") or {}).items()}
         p.unresolved = int(d.get("unresolved", 0) or 0)
+        p.unseen = int(d.get("unseen", 0) or 0)
         p.budget_used = {**_zero_budget(), **(d.get("budget_used") or {})}
         p.stall = dict(d.get("stall") or {})
         for op_id, s in (d.get("ops") or {}).items():
@@ -426,6 +432,8 @@ def _apply_effects(p: Progress, op: OpRecord) -> None:
         action = e.get("action")
         if action == "unknown":
             p.unresolved += 1
+        elif action == "unseen":
+            p.unseen += 1
         elif action in ("created", "modified", "deleted") and e.get("path"):
             p.versions[e["path"]] = str(e.get("after", "") or "")
 

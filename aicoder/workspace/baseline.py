@@ -15,8 +15,9 @@ The same scan, taken before and after a shell command the policy allowed to
 run, is the command's visible effect on the workspace (:func:`shell_effects`).
 What git cannot see (ignored files, writes outside the workspace, anything
 that is not a file) is not claimed: :func:`attributable` says when a visible
-diff is the whole effect of a command, and for every other command the caller
-keeps the "scope unknown" marker.
+diff is the whole effect of a command, :func:`accounted_for` when it is at
+least everything the command did to the files git watches.  Where neither
+holds the caller keeps the "scope unknown" marker.
 
 ``git`` is invoked as a subprocess with ``-C <root>``; no repository, or a
 git that fails, gives ``git=False`` and an empty record rather than an error.
@@ -70,7 +71,7 @@ class WorkspaceBaseline:
     # Paths that were clean (or absent) when asked about — the files a run
     # already changed, so a later scan still sees them.
     others: dict[str, FileVersion] = field(default_factory=dict)
-    truncated: bool = False
+    truncated: bool = False  # too many entries, or git failed to list them
 
     # -- serialisation -------------------------------------------------------
     def to_dict(self) -> dict:
@@ -206,12 +207,15 @@ def capture(root: str, extra: Iterable[str] = ()) -> WorkspaceBaseline:
         return clean
     layout = _Layout(root, os.fsdecode(top_raw.strip()))
     baseline = WorkspaceBaseline(head=_text(_git(root, "rev-parse", "--verify", "HEAD")), git=True)
-    listed = {
-        "staged": _paths(_git(root, "diff", "--cached", "--name-only", "-z")),
-        "unstaged": _paths(_git(root, "diff", "--name-only", "-z")),
-        "untracked": _paths(_git(root, "ls-files", "--others", "--exclude-standard", "-z")),
+    raw_lists = {
+        "staged": _git(root, "diff", "--cached", "--name-only", "-z"),
+        "unstaged": _git(root, "diff", "--name-only", "-z"),
+        "untracked": _git(root, "ls-files", "--others", "--exclude-standard", "-z"),
     }
+    listed = {name: _paths(raw) for name, raw in raw_lists.items()}
     git_paths: dict[str, str] = {}  # workspace-relative -> git-relative
+    # a list git failed to give is not an empty one
+    baseline.truncated = any(raw is None for raw in raw_lists.values())
     versions: dict[str, FileVersion] = {}  # one record per path, whatever it is in
     for name in CATEGORIES:
         target = getattr(baseline, name)
@@ -312,6 +316,25 @@ def shell_effects(before: WorkspaceBaseline, after: WorkspaceBaseline, tool: str
             action = "modified"
         effects.append(FileEffect(action=action, path=change["path"], before=old, after=new, tool=tool))
     return effects
+
+
+def accounted_for(before: WorkspaceBaseline, after: WorkspaceBaseline) -> bool:
+    """True when :func:`shell_effects` holds everything a command did to the
+    files git watches, each with a version a check can be bound to.
+
+    Not so when a scan is incomplete, when HEAD moved (a commit, another
+    branch), or when a changed path has no content to look at: a deleted file,
+    or a directory git does not look into (a nested repository, a submodule).
+    """
+    if not (before.git and after.git) or before.truncated or after.truncated or before.head != after.head:
+        return False
+    for change in delta(before, after):
+        if _is_cache(change["path"]):
+            continue
+        was, now = change["was"], change["now"] or {}
+        if not now.get("worktree") and (was is None or was.get("worktree")):
+            return False
+    return True
 
 
 #: Commands whose whole effect IS a change to workspace files: the policy's

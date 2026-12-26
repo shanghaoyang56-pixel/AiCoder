@@ -187,7 +187,7 @@ CI（[.github/workflows/ci.yml](.github/workflows/ci.yml)）在后端任务里�
 **其他限制**：
 
 - 只支持 litellm 兼容的模型 provider。
-- Shell 命令改了什么靠 Git 前后对比看出来：不在 Git 仓库里的工作区，Shell 写的文件看不见，这类运行以 `unverified` 结束。
+- Shell 命令改了什么靠 Git 前后对比看出来：不在 Git 仓库里的工作区，Shell 写的文件看不见，这类运行以 `unverified` 结束。在仓库里，被忽略的文件和工作区外的影响同样看不见：运行可以是 `succeeded`，但会注明这部分未核实。
 - 验证规划器按“同名测试”找测试文件（`x.py` 找 `tests/test_x.py`）；不按这个约定命名的项目，声明的 `test_subset` 没有可跑的测试，会如实报 `evidence_missing`。
 - 只支持 Python、Node 项目和单模块 Maven；Gradle、多模块 Maven、仓库自定义脚本不在范围内。
 - 中断恢复只覆盖本机、单工作区、单写入者；任意外部操作（Shell、网络）不保证恰好执行一次——无法核实的不重跑，逐条确认。

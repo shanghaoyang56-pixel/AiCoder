@@ -1181,7 +1181,7 @@ def _workspace_version(ledger) -> tuple:
     means for stall detection."""
     if ledger is None:
         return ()
-    return tuple(sorted(ledger.versions.items())), ledger.unresolved
+    return tuple(sorted(ledger.versions.items())), ledger.unresolved, ledger.unseen
 
 
 def _record_refusal(runner, refusal: dict, iteration: int) -> None:
@@ -1935,6 +1935,7 @@ def _run_view(state: AgentGraphState, coder, rounds: list[dict]) -> RunView:
         # ``TouchedFiles`` is falsy when it lists no file — an empty change
         # set is still a ledger, and its unknown-scope count is real
         unresolved_changes=ledger.unresolved if ledger is not None else 0,
+        unseen_commands=ledger.unseen if ledger is not None else 0,
         checks=_all_results(rounds),
         repair_rounds=sum(
             1 for rd in rounds
@@ -2061,6 +2062,7 @@ def _run_result(state: AgentGraphState, coder, verdict: dict, final: str, status
         turn_id=run.turn_id if run else str(state.get("turn_id", "") or ""),
         changed_files=dict(ledger.versions) if ledger is not None else {},
         unresolved_changes=ledger.unresolved if ledger is not None else 0,
+        unseen_commands=ledger.unseen if ledger is not None else 0,
         checks=list(verdict.get("evidence", [])),
         unmet=list(verdict.get("unmet", [])),
         rejected=_rejections(state),
@@ -2099,8 +2101,8 @@ def _run_result(state: AgentGraphState, coder, verdict: dict, final: str, status
 def _auto_commit_if_allowed(coder, result: RunResult) -> None:
     """Commit exactly a succeeded, fully attributed change.
 
-    Never when the run did not succeed, when a shell command may have
-    changed anything (the scope is unknown), or when a changed file already
+    Never when the run did not succeed, when an operation may have
+    changed anything (its scope is unknown), or when a changed file already
     had uncommitted changes before the run — that is the user's work, and
     it stays in the working tree for review.
     """
