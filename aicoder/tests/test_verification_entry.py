@@ -20,11 +20,13 @@ import time
 from pathlib import Path
 from unittest.mock import patch
 
+import pytest
+
 from aicoder.approval import ApprovalController, AutoApprovalSettings
 from aicoder.graph.nodes import _reusable_result, verify_node
 from aicoder.graph.state import register_coder, unregister_coder
 from aicoder.permission_service import evaluate_command
-from aicoder.process_tree import run_tree
+from aicoder.process_tree import CommandCancelled, run_tree
 from aicoder.shell_policy import RiskLevel, assess, assess_argv
 from aicoder.tools.result import file_digest
 from aicoder.verification.planner import format_not_run_feedback, plan_verification_tasks
@@ -161,6 +163,18 @@ class TestRunnerRecordsWhyNothingRan:
         assert time.monotonic() - started < 2.4
         time.sleep(2.5)
         assert not (tmp_path / "late").exists()
+
+    def test_a_cancel_ends_the_check_and_starts_no_other(self, tmp_path):
+        child = "import time, pathlib; time.sleep(2.5); pathlib.Path('late').touch()"
+        code = f"import subprocess, sys, pathlib; pathlib.Path('up').touch(); subprocess.run([sys.executable, '-c', {child!r}])"
+        second = "import pathlib; pathlib.Path('second').touch()"
+        tasks = [_py_task([PY, "-c", c], cwd=str(tmp_path), timeout_ms=20_000) for c in (code, second)]
+        started = time.monotonic()
+        with pytest.raises(CommandCancelled):
+            run_verification_tasks(tasks, root=str(tmp_path), should_stop=(tmp_path / "up").exists)
+        assert time.monotonic() - started < 2.4
+        time.sleep(2.5)
+        assert not (tmp_path / "late").exists() and not (tmp_path / "second").exists()
 
 
 class TestRoundPassSemantics:

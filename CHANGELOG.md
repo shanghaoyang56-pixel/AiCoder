@@ -813,6 +813,8 @@ layer enforces; the model is never its own permission administrator.
   was read as one per million. The cost cap of A/B experiments
   (`max_total_usd`) never took effect for the same reason. Cached input is now
   counted at its own price
+- **Cancelling a run waited for the check at work**, minutes for `mvn test`. The
+  check now ends at once, with every process it started, as shell commands do
 
 **What the first Linux run found** (CI on the pushed tree, 2026-12-24: 9
 failures, 2272 passed — none of it reachable from the Windows machine the

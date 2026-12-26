@@ -56,6 +56,20 @@ def _raise_if_cancelled(coder) -> None:
         raise RunCancelled("cancelled by the user")
 
 
+def _run_tasks(coder, tasks, **kwargs):
+    """Run checks that end with the run: a cancel stops the one at work
+    (a test suite can take minutes) and starts no other."""
+    from ..process_tree import CommandCancelled
+    from ..verification.runner import run_verification_tasks
+
+    io = getattr(coder, "io", None) if coder is not None else None
+    try:
+        return run_verification_tasks(
+            tasks, should_stop=lambda: getattr(io, "cancel_requested", False) is True, **kwargs)
+    except CommandCancelled as err:
+        raise RunCancelled(str(err)) from None
+
+
 # ---------------------------------------------------------------------------
 # Budget (W4 / H10) — the run's tracker, reached through the run registry
 # ---------------------------------------------------------------------------
@@ -1243,7 +1257,6 @@ def _take_baseline(state: AgentGraphState, path: str, baselines: dict[str, dict]
         return
     from ..permission_service import evaluate_command
     from ..verification.planner import plan_verification_tasks
-    from ..verification.runner import run_verification_tasks
     from ..verification.types import VerificationResult
 
     root = state.get("root", ".")
@@ -1267,7 +1280,7 @@ def _take_baseline(state: AgentGraphState, path: str, baselines: dict[str, dict]
             mode, task.argv, cwd=task.cwd or root, approval=approval, root=root,
         )
         if decision.allowed:
-            result = run_verification_tasks([task], root=root).results[0]
+            result = _run_tasks(coder, [task], root=root).results[0]
         else:
             result = VerificationResult.not_run(task, "not_authorized", decision.reason)
         baselines[key] = {
@@ -1296,7 +1309,6 @@ def _take_lint_baseline(state: AgentGraphState, path: str, baselines: dict[str, 
         return
     from ..permission_service import evaluate_command
     from ..verification.planner import plan_verification_tasks
-    from ..verification.runner import run_verification_tasks
 
     mode = state.get("mode", "act")
     tasks = plan_verification_tasks(
@@ -1316,7 +1328,7 @@ def _take_lint_baseline(state: AgentGraphState, path: str, baselines: dict[str, 
         if not decision.allowed:
             continue
         task.files = {}  # about the pre-change state, not about any version of the change
-        result = run_verification_tasks([task], root=root).results[0]
+        result = _run_tasks(coder, [task], root=root).results[0]
         if not result.ran:
             continue  # no linter here: there will be no later result to compare
         names = [f.get("test", "") for f in result.failures]
@@ -1488,7 +1500,6 @@ def _run_checks(state: AgentGraphState, observations: list[dict], stage: str) ->
         unplaced_changes,
     )
     from ..verification.project import TEST_CHECKS
-    from ..verification.runner import run_verification_tasks
     from ..verification.types import VerificationRound, VerificationResult
     from ..permission_service import evaluate_command
 
@@ -1578,7 +1589,7 @@ def _run_checks(state: AgentGraphState, observations: list[dict], stage: str) ->
             },
         )
 
-    run_results = iter(run_verification_tasks(to_run, root=root, changed_files=list(versions)).results)
+    run_results = iter(_run_tasks(coder, to_run, root=root, changed_files=list(versions)).results)
     round_ = VerificationRound(
         results=[outcome if outcome is not None else next(run_results) for _, outcome in planned],
         triggered_by=_effect_tools(observations),
