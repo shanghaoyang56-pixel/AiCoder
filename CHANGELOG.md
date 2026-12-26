@@ -800,6 +800,11 @@ layer enforces; the model is never its own permission administrator.
   once before the run first edits it, and only new problems are reported.
   Optional checks are reported apart from required ones, as information. A
   resumed run also remembers which tests failed before it started
+- **`search_files` said "No matches found" where there were matches.** With a
+  `file_pattern`, ripgrep got its arguments in the wrong order and failed; `grep`
+  answered instead and read `a|b` as plain text. The `grep` step is gone, and
+  the Python fallback now agrees with ripgrep on case and file patterns. A
+  broken regex is an error, and results left out are mentioned
 
 **What the first Linux run found** (CI on the pushed tree, 2026-12-24: 9
 failures, 2272 passed — none of it reachable from the Windows machine the

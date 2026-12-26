@@ -1,13 +1,14 @@
 """search_files Handler — ripgrep 搜索，参考 Cline 的 --json + context + 按文件分组"""
-import os, re, subprocess, json
-from pathlib import Path
+import base64, fnmatch, json, os, re, subprocess, time
 from .base import ToolHandler
 from ..result import ToolCall, ToolResult
 
 MAX_RESULTS = 300
 MAX_OUTPUT_BYTES = 200 * 1024  # 200KB
+MAX_FILE_BYTES = 1024 * 1024  # the Python fallback leaves larger files out, and says so
+TIME_LIMIT = 30  # seconds
 
-# Directories the fallbacks (grep, pure Python) never descend into — what
+# Directories the pure Python fallback never descends into — what
 # ripgrep does by default (hidden entries, gitignored trees), in plain form.
 # `.aicoder` is the agent's own state inside the workspace: its event log
 # holds the conversation and every tool result, so a search that includes it
@@ -16,10 +17,6 @@ MAX_OUTPUT_BYTES = 200 * 1024  # 200KB
 # budget (seen on Linux CI, where ripgrep was not there to skip it).
 SKIP_DIRS = (".git", ".aicoder", "node_modules", "__pycache__", ".venv", "venv", "dist", ".mypy_cache")
 
-# One line of `grep -rn`: `path:line:text`. The first `:<digits>:` is the
-# end of the path — a Windows path begins with a drive letter and a colon of
-# its own, which a plain split on ":" took for that end (the file was "C").
-_GREP_LINE = re.compile(r"^(.+?):(\d+):(.*)$")
 
 class SearchFilesHandler(ToolHandler):
     name = "search_files"
@@ -51,243 +48,158 @@ class SearchFilesHandler(ToolHandler):
         except Exception:
             pass
 
-        # 回退 grep
+        # 回退：Python 正则。There is no `grep` in between: it reads `a|b` or
+        # `\d` differently from both, and answered "no matches" where there
+        # were some — an answer the model has no way to doubt.
         try:
-            output = self._search_grep(full_path, regex, file_pattern)
-            if output is not None:
-                return ToolResult.ok(self.name, output)
-        except Exception:
-            pass
-
-        # 最终回退：Python 纯正则搜索
-        try:
-            output = self._search_python(full_path, regex, file_pattern, coder.root)
-            if output is not None:
-                return ToolResult.ok(self.name, output)
+            return ToolResult.ok(self.name, self._search_python(full_path, regex, file_pattern, coder.root))
+        except re.error as e:
+            return ToolResult.fail(self.name, f"Invalid regex '{regex}': {e}")
         except Exception as e:
             return ToolResult.fail(self.name, f"Search failed: {e}")
 
-        return ToolResult.fail(self.name, "Search failed unexpectedly")
-
-    def _search_python(self, full_path: str, regex: str, file_pattern: str, cwd: str) -> str:
-        """纯 Python 回退：用 re 模块递归搜索文件"""
-        try:
-            pattern = re.compile(regex, re.IGNORECASE)
-        except re.error as e:
-            return f"Invalid regex: {e}"
-
-        # 将 glob 模式转为简单后缀匹配
-        ext_filter = None
-        if file_pattern:
-            fp = file_pattern.lstrip("*")
-            if fp.startswith("."):
-                ext_filter = fp
-
-        results_by_file = {}
-        match_count = 0
-        root = Path(full_path)
-
-        for filepath in root.rglob("*"):
-            if not filepath.is_file():
-                continue
-            if filepath.stat().st_size > 1024 * 1024:  # skip files > 1MB
-                continue
-            if ext_filter and filepath.suffix != ext_filter:
-                continue
-            # 跳过常见二进制/无关目录 — by the path below the root, not the
-            # whole path: a workspace that itself sits in a `dist/` or `venv/`
-            # has files like any other
-            if any(p in SKIP_DIRS for p in filepath.relative_to(root).parts[:-1]):
-                continue
-
-            try:
-                text = filepath.read_text(encoding="utf-8", errors="ignore")
-            except Exception:
-                continue
-
-            matches_for_file = []
-            for i, line in enumerate(text.splitlines(), 1):
-                if pattern.search(line):
-                    matches_for_file.append({"line": i, "text": line.rstrip()})
-                    match_count += 1
-                    if match_count >= MAX_RESULTS:
-                        break
-
-            if matches_for_file:
-                rel = os.path.relpath(filepath, cwd)
-                results_by_file[rel] = matches_for_file
-
-            if match_count >= MAX_RESULTS:
-                break
-
-        if not results_by_file:
-            return f"No matches found for '{regex}'"
-
-        output_parts = []
-        total_bytes = 0
-        shown = 0
-        truncated = False
-
-        for file_path, matches in results_by_file.items():
-            file_header = file_path + "\n|----\n"
-            if total_bytes + len(file_header) >= MAX_OUTPUT_BYTES:
-                truncated = True
-                break
-            output_parts.append(file_header)
-            total_bytes += len(file_header)
-
-            for m in matches:
-                shown += 1
-                line_text = f"|{m['line']:>5}: {m['text']}\n"
-                if total_bytes + len(line_text) >= MAX_OUTPUT_BYTES:
-                    truncated = True
-                    break
-                output_parts.append(line_text)
-                total_bytes += len(line_text)
-
-            output_parts.append("|----\n\n")
-            total_bytes += 8
-            if truncated or shown >= MAX_RESULTS:
-                break
-
-        result = "".join(output_parts)
-        result += f"\nFound {match_count} matches for '{regex}'"
-        if truncated:
-            result += f"\n[Results truncated at {MAX_OUTPUT_BYTES // 1024}KB limit]"
-        if shown >= MAX_RESULTS:
-            result += f"\n[Showing first {MAX_RESULTS} results]"
-        return result
-
     def _search_rg(self, full_path: str, regex: str, file_pattern: str, cwd: str) -> str | None:
-        """使用 ripgrep --json 搜索，按文件分组输出"""
-        args = ["rg", "--json", "-e", regex, "--context", "1",
-                "--max-count", str(MAX_RESULTS), full_path]
+        """使用 ripgrep --json 搜索；None 表示 ripgrep 没能完成搜索"""
+        args = ["rg", "--json", "--max-count", str(MAX_RESULTS)]
         if file_pattern:
-            args.insert(-2, "--glob")
-            args.insert(-2, file_pattern)
+            args += ["--glob", file_pattern]
+        args += ["-e", regex, "--", full_path]
 
-        result = subprocess.run(args, capture_output=True, text=True,
-                                cwd=cwd, timeout=30, stdin=subprocess.DEVNULL)
-
+        # ripgrep writes UTF-8 whatever the locale is (a Chinese Windows
+        # would decode it as GBK)
+        result = subprocess.run(args, capture_output=True, encoding="utf-8", errors="replace",
+                                cwd=cwd, timeout=TIME_LIMIT, stdin=subprocess.DEVNULL)
         if result.returncode > 1:
-            return None  # rg failed
+            return None
 
-        # 解析 JSON 行输出
-        lines = result.stdout.strip().splitlines()
-        if not lines:
-            return f"No matches found for '{regex}' in {os.path.relpath(full_path, cwd)}"
-
-        results_by_file: dict[str, list[dict]] = {}
-        current_result: dict | None = None
-        match_count = 0
-
-        for line in lines:
+        results_by_file: dict[str, list[tuple[int, str]]] = {}
+        # not splitlines(): JSON leaves U+2028 and its like unescaped
+        for line in result.stdout.split("\n"):
             try:
                 obj = json.loads(line)
             except json.JSONDecodeError:
                 continue
-
             if obj.get("type") == "match":
                 data = obj["data"]
-                file_path = os.path.relpath(data["path"]["text"], cwd)
-                line_num = data["line_number"]
-                match_text = data["lines"]["text"].rstrip()
+                path = os.path.relpath(_rg_text(data["path"]), cwd)
+                results_by_file.setdefault(path, []).append(
+                    (data["line_number"], _rg_text(data["lines"]).rstrip()))
+        return _render(results_by_file, regex, file_pattern)
 
-                if file_path not in results_by_file:
-                    results_by_file[file_path] = []
-                results_by_file[file_path].append({
-                    "line": line_num, "text": match_text
-                })
-                match_count += 1
-                current_result = None
+    def _search_python(self, full_path: str, regex: str, file_pattern: str, cwd: str) -> str:
+        """纯 Python 回退。Raises ``re.error`` for a pattern Python cannot read."""
+        pattern = re.compile(regex)  # case-sensitive, as ripgrep is
+        wanted = _glob_filter(file_pattern)
+        results_by_file: dict[str, list[tuple[int, str]]] = {}
+        count = too_large = 0
+        deadline = time.monotonic() + TIME_LIMIT
+        notes = []
 
-            elif obj.get("type") == "context" and current_result is None:
-                # 上下文行（已融入 match 的 lines.text，跳过）
-                pass
-
-        if not results_by_file:
-            return f"No matches found for '{regex}'"
-
-        # 格式化：按文件分组
-        cwd_path = cwd.rstrip("/") + "/"
-        output_parts = []
-        total_bytes = 0
-        shown = 0
-        truncated = False
-
-        for file_path, matches in results_by_file.items():
-            # 字节限制
-            file_header = file_path.replace(cwd_path, "") + "\n|----\n"
-            if total_bytes + len(file_header) >= MAX_OUTPUT_BYTES:
-                truncated = True
+        for path in _files_below(full_path):
+            if count >= MAX_RESULTS:
                 break
-
-            output_parts.append(file_header)
-            total_bytes += len(file_header)
-
-            for m in matches:
-                shown += 1
-                line_text = f"|{m['line']:>5}: {m['text']}\n"
-                if total_bytes + len(line_text) >= MAX_OUTPUT_BYTES:
-                    truncated = True
-                    break
-                output_parts.append(line_text)
-                total_bytes += len(line_text)
-
-            output_parts.append("|----\n\n")
-            total_bytes += 8
-
-            if truncated or shown >= MAX_RESULTS:
+            if time.monotonic() > deadline:
+                notes.append(f"[Stopped after {TIME_LIMIT}s: not every file was searched — narrow the path]")
                 break
+            rel = os.path.relpath(path, cwd)
+            if not wanted(rel):
+                continue
+            try:
+                if os.path.getsize(path) > MAX_FILE_BYTES:
+                    too_large += 1
+                    continue
+                with open(path, encoding="utf-8", errors="ignore") as f:
+                    text = f.read()
+            except OSError:
+                continue
+            if "\0" in text:
+                continue  # binary
+            for number, line in enumerate(text.split("\n"), 1):
+                if pattern.search(line):
+                    results_by_file.setdefault(rel, []).append((number, line.rstrip()))
+                    count += 1
+                    if count >= MAX_RESULTS:
+                        break
+        if too_large:
+            notes.append(f"[{too_large} file(s) over {MAX_FILE_BYTES // 1024}KB were not searched]")
+        return _render(results_by_file, regex, file_pattern, notes)
 
-        result = "".join(output_parts)
-        result += f"\nFound {match_count} matches for '{regex}'"
 
-        if truncated:
-            result += f"\n[Results truncated at {MAX_OUTPUT_BYTES // 1024}KB limit]"
+def _rg_text(field: dict) -> str:
+    """ripgrep gives ``text``, or base64 ``bytes`` for what is not UTF-8."""
+    if "text" in field:
+        return field["text"]
+    return base64.b64decode(field["bytes"]).decode("utf-8", errors="replace")
+
+
+def _files_below(root: str):
+    # by the names below the root, not the whole path: a workspace that itself
+    # sits in a `dist/` or `venv/` has files like any other
+    for folder, subfolders, names in os.walk(root):
+        subfolders[:] = sorted(d for d in subfolders if d not in SKIP_DIRS)
+        for name in sorted(names):
+            path = os.path.join(folder, name)
+            if os.path.isfile(path):
+                yield path
+
+
+def _glob_filter(file_pattern: str):
+    """``--glob`` of ripgrep, as far as a search needs it: a pattern without a
+    slash is about the file name, ``{a,b}`` lists alternatives, ``!`` excludes."""
+    if not file_pattern:
+        return lambda rel: True
+    exclude = file_pattern.startswith("!")
+    globs = [g.lstrip("/") for g in _expand_braces(file_pattern.lstrip("!"))]
+
+    def matches(rel: str) -> bool:
+        rel = rel.replace("\\", "/")
+        name = rel.rsplit("/", 1)[-1]
+        found = any(
+            fnmatch.fnmatchcase(rel if "/" in g else name, g)
+            or ("**/" in g and fnmatch.fnmatchcase(rel, g.replace("**/", "")))
+            for g in globs
+        )
+        return found != exclude
+
+    return matches
+
+
+def _expand_braces(pattern: str) -> list[str]:
+    m = re.search(r"\{([^{}]*)\}", pattern)
+    if not m:
+        return [pattern]
+    return [
+        full for option in m.group(1).split(",")
+        for full in _expand_braces(pattern[:m.start()] + option + pattern[m.end():])
+    ]
+
+
+def _render(results_by_file: dict[str, list[tuple[int, str]]], regex: str, file_pattern: str,
+            notes: list[str] | None = None) -> str:
+    """The matches grouped by file; whatever was left out is said."""
+    notes = list(notes or [])
+    where = f" in files matching '{file_pattern}'" if file_pattern else ""
+    total = sum(len(matches) for matches in results_by_file.values())
+    if not total:
+        return "\n".join([f"No matches found for '{regex}'{where}", *notes])
+
+    parts: list[str] = []
+    size = shown = 0
+    for path, matches in results_by_file.items():
+        lines = []
+        for number, text in matches[:MAX_RESULTS - shown]:
+            line = f"|{number:>5}: {text}\n"
+            size += len(line.encode("utf-8", "replace"))
+            if size > MAX_OUTPUT_BYTES:
+                break
+            lines.append(line)
+        if lines:
+            parts += [f"{path}\n|----\n", *lines, "|----\n\n"]
+            shown += len(lines)
+        if size > MAX_OUTPUT_BYTES:
+            notes.insert(0, f"[Results truncated at {MAX_OUTPUT_BYTES // 1024}KB limit]")
+            break
         if shown >= MAX_RESULTS:
-            result += f"\n[Showing first {MAX_RESULTS} results]"
-
-        return result
-
-    def _search_grep(self, full_path: str, regex: str, file_pattern: str) -> str | None:
-        """回退方案：grep -rn"""
-        args = ["grep", "-rn", "--max-count=" + str(MAX_RESULTS)]
-        if file_pattern:
-            args.append("--include=" + file_pattern)
-        args += [f"--exclude-dir={name}" for name in SKIP_DIRS]
-        args += [regex, full_path]
-
-        result = subprocess.run(args, capture_output=True, text=True, timeout=30, stdin=subprocess.DEVNULL)
-        if result.returncode > 1:
-            return None
-
-        output = result.stdout.strip()
-        if not output:
-            return f"No matches found for '{regex}'"
-
-        lines = output.splitlines()
-        count = len(lines)
-        if count > MAX_RESULTS:
-            lines = lines[:MAX_RESULTS]
-
-        # 按文件分组
-        results_by_file: dict[str, list[str]] = {}
-        for line in lines:
-            m = _GREP_LINE.match(line)
-            if m:
-                path, number, text = m.groups()
-                results_by_file.setdefault(path, []).append(f"{number:>5}: {text}")
-
-        output_parts = []
-        for f, matches in results_by_file.items():
-            output_parts.append(f + "\n|----\n")
-            for m in matches[:50]:
-                output_parts.append("|" + m + "\n")
-            output_parts.append("|----\n\n")
-
-        result = "".join(output_parts)
-        result += f"\nFound {count} matches for '{regex}'"
-        if count > MAX_RESULTS:
-            result += f"\n[Showing first {MAX_RESULTS} results]"
-        return result
+            notes.insert(0, f"[Showing first {MAX_RESULTS} results — there may be more]")
+            break
+    return "\n".join(["".join(parts) + f"\nFound {total} matches for '{regex}'{where}", *notes])
