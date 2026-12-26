@@ -31,6 +31,7 @@ from ..harness.result import TERMINAL_STATUSES, RunResult, Usage
 from ..observability.usage import format_usage
 from ..recovery.journal import UNATTENDED, journal_for, params_digest
 from ..tools.result import FileEffect, file_digest, relative_path
+from ..verification.existing_tests import KEPT_TESTS, altered_tests, take_snapshot
 from ..verification.project import TEST_CHECKS
 from .state import AgentGraphState, coder_run_key, run_key
 
@@ -994,6 +995,7 @@ def execute_tool_node(state: AgentGraphState) -> dict[str, Any]:
         if tc_name in ("write_file", "edit_file") and isinstance(tc_params, dict):
             _take_baseline(state, str(tc_params.get("path") or ""), baselines)
             _take_lint_baseline(state, str(tc_params.get("path") or ""), baselines)
+            _keep_existing_test(state, str(tc_params.get("path") or ""), baselines)
 
         # Unified call id: graph tool_call_id flows through ToolCall into the
         # RPC notifications, joining model_call → tool_call → UI across layers.
@@ -1333,6 +1335,40 @@ def _take_lint_baseline(state: AgentGraphState, path: str, baselines: dict[str, 
                 payload={**result.to_dict(), "failing_tests": names, "paths": [rel],
                          "purpose": "before the first write of this file"},
             )
+
+
+_EXISTING_TESTS = KEPT_TESTS + "@."
+
+
+def _keep_existing_test(state: AgentGraphState, path: str, baselines: dict[str, dict]) -> None:
+    """Record what a test file holds before the run first edits it — the
+    judge's reference where git has none (no repository, uncommitted work)."""
+    root = state.get("root", ".")
+    ledger = _ledger(_get_coder(state))
+    rel = relative_path(os.path.join(root, path), root)
+    kept = (baselines.get(_EXISTING_TESTS) or {}).get("tests") or {}
+    if not path or rel in kept or rel in (ledger.versions if ledger else {}):
+        return
+    record = take_snapshot(root, rel)
+    if record is None:
+        return
+    entry = {"task_id": KEPT_TESTS, "project": "", "status": "recorded", "tests": {**kept, rel: record}}
+    baselines[_EXISTING_TESTS] = entry
+    event_store = _get_event_store(state)
+    if event_store:
+        event_store.append(
+            iteration=state.get("loop_count", 0), kind="baseline_result",
+            payload={**entry, "tests": {rel: record}, "purpose": "before the first edit of this test file"},
+        )
+
+
+def _altered_tests(state: AgentGraphState, coder, changed: list[str]) -> list[str]:
+    from ..runners import get_run
+
+    run = get_run(coder_run_key(coder)) if coder else None
+    baseline = getattr(run, "baseline", None)
+    kept = ((state.get("baselines") or {}).get(_EXISTING_TESTS) or {}).get("tests") or {}
+    return altered_tests(state.get("root", "."), changed, baseline if isinstance(baseline, dict) else None, kept)
 
 
 def _changed_versions(observations: list[dict[str, Any]]) -> dict[str, str]:
@@ -1995,6 +2031,8 @@ def _run_view(state: AgentGraphState, coder, rounds: list[dict]) -> RunView:
         # set is still a ledger, and its unknown-scope count is real
         unresolved_changes=ledger.unresolved if ledger is not None else 0,
         unseen_commands=ledger.unseen if ledger is not None else 0,
+        altered_tests=_altered_tests(state, coder, list(versions)),
+        allow_test_changes=bool(state.get("allow_test_changes", False)),
         checks=_all_results(rounds),
         repair_rounds=sum(
             1 for rd in rounds
@@ -2134,7 +2172,7 @@ def _run_result(state: AgentGraphState, coder, verdict: dict, final: str, status
              "status": b.get("status", ""), "tests": list(b.get("failing") or []),
              "reason": b.get("reason", "")}
             for b in (state.get("baselines", {}) or {}).values()
-            if b.get("task_id") != "lint"  # style problems are not failures of the project
+            if b.get("task_id") not in ("lint", KEPT_TESTS)  # neither says that a test failed
         ],
         phase="done",
         resumed_from=str(getattr(run, "resumed_from", "") or "") if run is not None else "",

@@ -127,6 +127,7 @@ class AgentGraphState(TypedDict, total=False):
     # the graph never changes them.  expect_change None = nothing declared.
     expect_change: bool | None
     required_checks: list[str]
+    allow_test_changes: bool
     # W2 / H06: exit facts the completion judge reads at every loop exit.
     model_finished: bool
     # The reply holds no runnable call yet is not an answer either: it was cut off,

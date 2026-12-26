@@ -68,6 +68,7 @@ from typing import Any
 from ..modes.config import get_mode_config
 from ..verification.planner import _detail, _failure_summary, _scope, format_failures
 from ..verification.project import (
+    TEST_CHECKS,
     ALL_DEFAULT_REQUIRED_CHECKS,
     CHECK_APPLIES_TO,
     check_applies,
@@ -144,6 +145,9 @@ class RunView:
     # Shell commands whose visible changes are all in ``changed_files``: no
     # obstacle to success, but the reader is told what was not checked.
     unseen_commands: int = 0
+    # Test files from before the run that it altered (not: added tests to).
+    altered_tests: list[str] = field(default_factory=list)
+    allow_test_changes: bool = False  # said by whoever started the run
     checks: list[dict] = field(default_factory=list)  # verification results, in order
     repair_rounds: int = 0  # verification rounds that had a failed required check
     rejections: list[dict] = field(default_factory=list)  # {tool_name, reason, by}
@@ -389,6 +393,9 @@ def _repair_nudge(view: RunView, failing: list[dict], policy: CompletionPolicy) 
         lines += ["", "Last change: " + ", ".join(
             f"{e.get('tool') or 'tool'} {e.get('path')}" for e in view.last_change[:5]
         )]
+    if not view.allow_test_changes and any(c.get("task_id") in TEST_CHECKS for c in failing):
+        lines += ["", "Fix the code, not the tests: a run that alters existing tests does not count as "
+                      "succeeded. If a test itself is wrong, say so and leave it."]
     lines += ["", "Fix these now. Do not report the task as complete until the checks pass."]
     return "\n".join(lines)
 
@@ -438,6 +445,8 @@ def evaluate_completion(view: RunView, policy: CompletionPolicy | None = None) -
         items += [f"证据已失效，需要重验：{x}" for x in ev.stale]
         items += [f"缺少检查证据：{x}" for x in ev.missing]
         items += [f"没有适用的必需检查：{p}" for p in unchecked]
+        if not view.allow_test_changes:
+            items += [f"改动了原有测试：{p}" for p in view.altered_tests]
         # A check that could not run says why — a missing environment is not
         # something a code change can fix, and the reader must see that.
         items += [
@@ -478,6 +487,8 @@ def evaluate_completion(view: RunView, policy: CompletionPolicy | None = None) -
                         f"只改动了文档，没有适用的检查，内容未经检查：{_names(documents)}。" + unseen, ev)
         if changed:
             note = f"文档未经检查：{_names(documents)}。" if documents else ""
+            if view.altered_tests:
+                note += f"改动了原有测试（启动时已允许）：{_names(view.altered_tests)}。"
             return _end(view, "succeeded", "checks_passed", "所有必需检查在最终版本上通过。" + note + unseen, ev)
         return _end(view, "succeeded", "answered", "模型已作答，本任务不要求修改文件。" + unseen, ev)
 
@@ -540,6 +551,15 @@ def evaluate_completion(view: RunView, policy: CompletionPolicy | None = None) -
         return _end(
             view, "unverified", "evidence_missing",
             "缺少检查证据，无法确认改动可用：" + "、".join(ev.missing), ev, unmet=unmet_items(),
+        )
+    if view.altered_tests and not view.allow_test_changes:
+        # The checks passed — but against tests the run rewrote. Whether the
+        # old expectation was wrong is for a person to say.
+        return _end(
+            view, "unverified", "tests_changed",
+            f"检查虽然通过，但运行改动了原有的测试，不能用来证明改动正确：{_names(view.altered_tests)}。"
+            "请人工复核；确实需要改测试的任务，启动时加 --allow-test-changes。",
+            ev, unmet=unmet_items(),
         )
     if scope_unknown:
         return _end(
