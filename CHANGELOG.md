@@ -782,6 +782,12 @@ layer enforces; the model is never its own permission administrator.
   when other files of the run passed theirs. A run that changed only documents
   (`.md`, `.rst`, `.txt`) still succeeds, as `documents_only`, and says that
   nothing was checked
+- **What the first runs with a real model found** (Windows, 2026-12-26). A
+  multi-line `python -c "..."` was torn apart by cmd.exe and could still report
+  `Exit: 0`; it is now refused with the way to write it. `__pycache__` and the
+  caches of pytest, mypy and ruff counted as changed files. `aicoder exec` logged
+  the judge's `NO_CHANGE_NEEDED`, and the marker was not recognised when the
+  model glued it to its last sentence
 
 **What the first Linux run found** (CI on the pushed tree, 2026-12-24: 9
 failures, 2272 passed — none of it reachable from the Windows machine the

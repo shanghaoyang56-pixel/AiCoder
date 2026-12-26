@@ -61,6 +61,7 @@ cannot pay for.  ``RunView.budget_stop`` names the dimension that refused
 from __future__ import annotations
 
 import hashlib
+import re
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -172,6 +173,18 @@ class RunView:
 #: default (W2); with a real model a greeting then became a hunt for
 #: something to edit (2026-12-22), so the reminder offers this way out.
 DECLINE_MARKER = "NO_CHANGE_NEEDED"
+#: At the end of the reply.  Asked for on a line of its own, but a model may
+#: glue it to its last sentence (seen live, 2026-12-24).
+_DECLINE_END = re.compile(rf"(?<![A-Za-z0-9_`'\"]){DECLINE_MARKER}\s*\Z")
+
+
+def ends_with_decline(text: str) -> bool:
+    return bool(_DECLINE_END.search(text or ""))
+
+
+def without_decline_marker(text: str) -> str:
+    """The reply as the user sees it: the marker was for the judge."""
+    return _DECLINE_END.sub("", text).rstrip() if ends_with_decline(text) else text
 
 
 #: Finish reason of a run that a budget stopped, by dimension.  The model-call
