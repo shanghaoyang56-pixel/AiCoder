@@ -140,6 +140,22 @@ def session_cwd(coder) -> str | None:
     return session.cwd if isinstance(session, ShellSession) else None
 
 
+def cmd_cannot_run(command: str) -> str:
+    """Why cmd.exe would tear *command* apart ("" when it would not).
+
+    cmd reads a script line by line and ends every quoted text with the line.
+    The first line of a multi-line ``python -c "..."`` runs with nothing in
+    it, the others as commands of their own, and the open quote swallows the
+    marker that reports the exit code.
+    """
+    if all(line.count('"') % 2 == 0 for line in command.splitlines()):
+        return ""
+    return (
+        "Not executed: on Windows a quoted argument cannot contain a line break, and every line needs "
+        "its closing double quote. Put the code in one line, or write it to a file and run that file."
+    )
+
+
 def run_session_command(
     session: ShellSession,
     command: str,
@@ -222,10 +238,15 @@ def _run_argv(
     output, exit_code, _cwd = session.capture(proc.stdout or "")
     if exit_code is None:
         # Marker missing — the shell itself died (OOM / hard kill).
+        code, stderr = proc.returncode, proc.stderr or ""
+        if sys.platform == "win32" and code == 0 and not re.search(r"\bexit\b", script, re.IGNORECASE):
+            # cmd's own 0 says nothing about a command it never got through
+            code = 1
+            stderr += "\n[the shell ended before the command reported its exit code; it may have run only in part]"
         return SessionCommandResult(
             output=proc.stdout or "",
-            stderr=proc.stderr or "",
-            exit_code=proc.returncode,
+            stderr=stderr,
+            exit_code=code,
             marker_seen=False,
         )
     return SessionCommandResult(

@@ -282,12 +282,24 @@ def delta(before: WorkspaceBaseline, after: WorkspaceBaseline) -> list[dict]:
     return out
 
 
+#: Directories Python tools fill as they run: running the code writes them,
+#: nobody changed the code.
+_CACHE_DIRS = frozenset({"__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache"})
+
+
+def _is_cache(path: str) -> bool:
+    return not _CACHE_DIRS.isdisjoint(path.replace("\\", "/").split("/"))
+
+
 def shell_effects(before: WorkspaceBaseline, after: WorkspaceBaseline, tool: str = "run_shell") -> list[FileEffect]:
     """What a shell command visibly changed, as ledger effects: the working
     file of every path whose bytes differ between the two scans.  Paths git
-    does not show are not claimed — that is what ``attributable`` is for."""
+    does not show are not claimed — that is what ``attributable`` is for.
+    Caches are left out: they are no change to check or to commit."""
     effects: list[FileEffect] = []
     for change in delta(before, after):
+        if _is_cache(change["path"]):
+            continue
         was, now = change["was"] or {}, change["now"] or {}
         old, new = was.get("worktree", ""), now.get("worktree", "")
         if old == new:

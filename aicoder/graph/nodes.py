@@ -17,14 +17,15 @@ from ..exceptions import LLMError, RunCancelled, is_retryable_llm_error
 from ..harness.budget import stall_action, stall_fingerprint
 from ..harness.completion import (
     BUDGET_DIMENSIONS,
-    DECLINE_MARKER,
     CompletionPolicy,
     CompletionVerdict,
     RunView,
     check_applies,
+    ends_with_decline,
     evaluate_completion,
     preexisting_only,
     status_line,
+    without_decline_marker,
 )
 from ..harness.result import TERMINAL_STATUSES, RunResult, Usage
 from ..observability.usage import format_usage
@@ -1906,23 +1907,7 @@ def _declined_change(state: AgentGraphState) -> bool:
     that says the request needs none? Only after the judge asked."""
     if int(state.get("nudges_used", 0) or 0) <= 0:
         return False
-    return _ends_with_decline(_last_model_text(state))
-
-
-def _ends_with_decline(text: str) -> bool:
-    lines = [line.strip() for line in text.splitlines() if line.strip()]
-    return bool(lines) and lines[-1] == DECLINE_MARKER
-
-
-def _without_decline_marker(text: str) -> str:
-    """The reply without its last line when that is the marker: it was for
-    the judge, and the user has read the answer above it."""
-    if not _ends_with_decline(text):
-        return text
-    lines = text.rstrip().splitlines()[:-1]
-    while lines and not lines[-1].strip():
-        lines.pop()
-    return "\n".join(lines)
+    return ends_with_decline(_last_model_text(state))
 
 
 def _run_view(state: AgentGraphState, coder, rounds: list[dict]) -> RunView:
@@ -2180,7 +2165,7 @@ def summarize_node(state: AgentGraphState) -> dict[str, Any]:
     final = ""
     for msg in reversed(messages):
         if msg.get("role") == "assistant" and msg.get("content"):
-            final = _without_decline_marker(msg["content"])
+            final = without_decline_marker(msg["content"])
             break
 
     coder = _get_coder(state)

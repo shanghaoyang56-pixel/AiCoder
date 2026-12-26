@@ -9,8 +9,10 @@ ToolHandler contract while avoiding the false positive.
 import shlex, subprocess, time, os, re, sys
 from .base import ToolHandler
 from ..result import ToolCall, ToolResult, unknown_scope_effect
-from ..shell_session import CommandCancelled, ShellSession, run_session_command, session_cwd
+from ..shell_session import CommandCancelled, ShellSession, cmd_cannot_run, run_session_command, session_cwd
 from ...shell_policy import BLOCKED_PATTERNS, DANGEROUS_PATTERNS, RiskLevel, assess
+
+ON_CMD = sys.platform == "win32"
 
 # ── 超时常量 ──
 DEFAULT_TIMEOUT = 30
@@ -61,6 +63,11 @@ def _run_shell_impl(tool_call: ToolCall, coder) -> ToolResult:
     blocked = RunShellHandler._check_blocked(command)
     if blocked:
         return ToolResult.fail("run_shell", f"[SECURITY] {blocked}")
+
+    # ── Windows：cmd 会拆坏的命令不执行，直接告诉模型怎么改 ──
+    broken = cmd_cannot_run(command) if ON_CMD else ""
+    if broken:
+        return ToolResult.fail("run_shell", broken)
 
     # ── 危险命令检查（需额外确认）──
     danger = RunShellHandler._check_dangerous(command)

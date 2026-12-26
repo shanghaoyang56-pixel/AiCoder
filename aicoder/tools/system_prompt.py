@@ -263,6 +263,7 @@ Prefer direct action over extended planning, and summarize what you changed afte
             "Your working directory is fixed. All paths are relative to it.",
             "Do not use ~ or $HOME in paths.",
             "Use Windows commands (dir, type, findstr) when on Windows.",
+            "On Windows keep each shell command on one line: no multi-line python -c.",
             "Prefer list_files over run_shell for directory listing.",
             "Always read a file before editing it.",
             "After each tool call, wait for the result before proceeding.",

@@ -48,6 +48,7 @@ import sys
 from dataclasses import dataclass, field
 
 from .events.serializer import event_to_dict
+from .harness.completion import without_decline_marker
 from .harness.result import RUN_STARTED_EVENT, TERMINAL_STATUSES, RunResult
 from .io import InputOutput
 
@@ -369,7 +370,8 @@ class ExecIO(InputOutput):
         pass
 
     def print_assistant_output(self, text):
-        if str(text).strip():
+        text = without_decline_marker(str(text))
+        if text.strip():
             self._log(str(text).rstrip())
 
     def finalize_streaming(self, full_text, is_intermediate=False):
