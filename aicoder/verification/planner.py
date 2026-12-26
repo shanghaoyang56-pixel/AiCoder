@@ -386,6 +386,8 @@ def _failure_summary(result: dict) -> str:
         return "syntax error"
     if kind == "types":
         return f"{count} type error(s)"
+    if kind == "lint":
+        return f"{count} problem(s)"
     return ""
 
 
@@ -401,12 +403,34 @@ def format_failure_feedback(round_dict: dict) -> str:
 
     A failed check with structured failures names each failing test, where it
     failed and the message; without them it shows the output excerpt.
+
+    Only required checks must be repaired.  An optional one is reported apart,
+    and an optional lint without the problems that were there before the run:
+    told to "fix these", a real model rewrote code its task never touched.
     """
+    results = [r for r in round_dict.get("results", []) if r.get("status") not in ("passed", "skipped")]
+    must = [r for r in results if r.get("required", True)]
+    optional = [r for r in map(_only_new_lint, (r for r in results if not r.get("required", True))) if r]
+    return "\n\n".join(text for text in (
+        _render_failures("Verification failed after your edits. Fix these and re-run:", must),
+        _render_failures(
+            "Optional checks reported problems. They do not decide the result: fix what your change "
+            "caused, and leave alone what was there before or has nothing to do with the task:", optional),
+    ) if text)
+
+
+def _only_new_lint(result: dict) -> dict | None:
+    if result.get("task_id") != "lint" or not result.get("failures"):
+        return result
+    known = set(result.get("preexisting") or ())
+    new = [f for f in result["failures"] if f.get("test") not in known]
+    return {**result, "failures": new} if new else None
+
+
+def _render_failures(header: str, results: list[dict]) -> str:
     lines: list[str] = []
-    for r in round_dict.get("results", []):
+    for r in results:
         status = r.get("status", "")
-        if status in ("passed", "skipped"):
-            continue
         task_id = r.get("task_id", "check")
         label = "FAILED" if status == "failed" else status.upper()
         if status == "failed" and r.get("failures"):
@@ -418,7 +442,7 @@ def format_failure_feedback(round_dict: dict) -> str:
         lines.append(f"{head}\n  {_detail(r)}" if status == "failed" else f"{head}: {_detail(r)}")
     if not lines:
         return ""
-    return "Verification failed after your edits. Fix these and re-run:\n" + "\n".join(lines)
+    return header + "\n" + "\n".join(lines)
 
 
 def format_failures(result: dict, limit: int = 8) -> str:

@@ -59,7 +59,7 @@ NOT_RUN_REASONS = (
 )
 
 # VerificationResult.failure_kind — what a failed check ran into.
-FAILURE_KINDS = ("tests", "build", "syntax", "types")
+FAILURE_KINDS = ("tests", "build", "syntax", "types", "lint")
 
 
 def _quote(token: str) -> str:
