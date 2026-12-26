@@ -795,6 +795,11 @@ layer enforces; the model is never its own permission administrator.
   workspace were not verified (`unseen_commands`). Still `unverified`: no git
   repository, a deleted file, a commit or branch switch, a nested repository, too
   many changes to scan
+- **Old lint problems made the model rewrite unrelated code.** Any failed check
+  was sent back as "Fix these", required or not. A Python file is now linted
+  once before the run first edits it, and only new problems are reported.
+  Optional checks are reported apart from required ones, as information. A
+  resumed run also remembers which tests failed before it started
 
 **What the first Linux run found** (CI on the pushed tree, 2026-12-24: 9
 failures, 2272 passed — none of it reachable from the Windows machine the

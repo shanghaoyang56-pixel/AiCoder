@@ -30,7 +30,7 @@ from ..harness.completion import (
 from ..harness.result import TERMINAL_STATUSES, RunResult, Usage
 from ..observability.usage import format_usage
 from ..recovery.journal import UNATTENDED, journal_for, params_digest
-from ..tools.result import FileEffect, file_digest
+from ..tools.result import FileEffect, file_digest, relative_path
 from ..verification.project import TEST_CHECKS
 from .state import AgentGraphState, coder_run_key, run_key
 
@@ -993,6 +993,7 @@ def execute_tool_node(state: AgentGraphState) -> dict[str, Any]:
         # "the change broke it" from "it was already failing".
         if tc_name in ("write_file", "edit_file") and isinstance(tc_params, dict):
             _take_baseline(state, str(tc_params.get("path") or ""), baselines)
+            _take_lint_baseline(state, str(tc_params.get("path") or ""), baselines)
 
         # Unified call id: graph tool_call_id flows through ToolCall into the
         # RPC notifications, joining model_call → tool_call → UI across layers.
@@ -1276,7 +1277,61 @@ def _take_baseline(state: AgentGraphState, path: str, baselines: dict[str, dict]
             event_store.append(
                 iteration=state.get("loop_count", 0),
                 kind="baseline_result",
-                payload={**result.to_dict(), "purpose": "before the first write of this run"},
+                payload={**result.to_dict(), "failing_tests": result.failing_tests,
+                         "purpose": "before the first write of this run"},
+            )
+
+
+def _take_lint_baseline(state: AgentGraphState, path: str, baselines: dict[str, dict]) -> None:
+    """Lint a Python file once, before the run first writes it: what is
+    found now is not reported as a problem of the change later."""
+    root = state.get("root", ".")
+    coder = _get_coder(state)
+    ledger = _ledger(coder)
+    full = os.path.join(root, path)
+    rel = relative_path(full, root)
+    if not rel.endswith(".py") or not os.path.isfile(full) or rel in (ledger.versions if ledger else {}):
+        return
+    from ..permission_service import evaluate_command
+    from ..verification.planner import plan_verification_tasks
+    from ..verification.runner import run_verification_tasks
+
+    mode = state.get("mode", "act")
+    tasks = plan_verification_tasks(
+        [rel], root=root, mode=mode, file_versions={rel: file_digest(full) or ""},
+        required_checks=_required_checks(state),
+    )
+    event_store = _get_event_store(state)
+    for task in tasks:
+        key = _baseline_key(task.task_id, task.project)
+        entry = baselines.get(key) or {}
+        if task.task_id != "lint" or rel in entry.get("paths", ()):
+            continue
+        decision = evaluate_command(
+            mode, task.argv, cwd=task.cwd or root,
+            approval=getattr(coder, "_approval", None) if coder else None, root=root,
+        )
+        if not decision.allowed:
+            continue
+        task.files = {}  # about the pre-change state, not about any version of the change
+        result = run_verification_tasks([task], root=root).results[0]
+        if not result.ran:
+            continue  # no linter here: there will be no later result to compare
+        names = [f.get("test", "") for f in result.failures]
+        failing = list(dict.fromkeys([*entry.get("failing", ()), *names]))
+        baselines[key] = {
+            "task_id": task.task_id, "project": task.project,
+            "status": "failed" if failing else result.status,
+            "reason": result.reason, "error_message": result.error_message,
+            "failing": failing, "signature": result.signature,
+            "paths": [*entry.get("paths", ()), rel],
+        }
+        if event_store and names:
+            event_store.append(
+                iteration=state.get("loop_count", 0),
+                kind="baseline_result",
+                payload={**result.to_dict(), "failing_tests": names, "paths": [rel],
+                         "purpose": "before the first write of this file"},
             )
 
 
@@ -1493,15 +1548,16 @@ def _run_checks(state: AgentGraphState, observations: list[dict], stage: str) ->
         triggered_by=_effect_tools(observations),
     )
 
-    # Attribute test failures: one that already failed before the run (the
-    # baseline taken ahead of the first write) is not what the change broke.
+    # Attribute failures: a test that already failed, or a lint problem that
+    # was already there, before the first write is not what the change broke.
     baselines: dict[str, dict] = state.get("baselines", {}) or {}
     for vr in round_.results:
-        if vr.status == "failed" and vr.task_id in TEST_CHECKS:
+        if vr.status == "failed" and (vr.task_id in TEST_CHECKS or vr.task_id == "lint"):
             base = baselines.get(_baseline_key(vr.task_id, vr.project)) or {}
             known = set(base.get("failing") or [])
             if base.get("status") == "failed":
-                vr.preexisting = [t for t in vr.failing_tests if t in known]
+                names = [f.get("test", "") for f in vr.failures] if vr.task_id == "lint" else vr.failing_tests
+                vr.preexisting = [t for t in names if t in known]
 
     round_dict = round_.to_dict()
 
@@ -1530,12 +1586,14 @@ def _run_checks(state: AgentGraphState, observations: list[dict], stage: str) ->
     #    pass.  Optional checks that were not authorized stay in the events
     #    only — telling the model would just make it ask for them.
     failed = [r.to_dict() for r in round_.results if r.status == "failed"]
+    must_fix = [r for r in failed if r.get("required", True)]
+    failure_text = format_failure_feedback({"results": failed})
     not_run = [
         r.to_dict() for r in round_.results
         if r.status in ("skipped", "error") and r.required
     ]
     notices = [text for text in (
-        format_failure_feedback({"results": failed}),
+        failure_text,
         format_not_run_feedback({"results": not_run}),
     ) if text]
     if notices:
@@ -1552,11 +1610,12 @@ def _run_checks(state: AgentGraphState, observations: list[dict], stage: str) ->
             "params": {},
             "summary": (
                 f"verification failed ({len(failed)} failed, {len(not_run)} not run)"
-                if failed else f"verification not run ({len(not_run)} checks)"
+                if failure_text else f"verification not run ({len(not_run)} checks)"
             ),
             "recommended_next": (
-                "Fix the reported issues, then verify again." if failed
-                else "Do not claim the change is verified."
+                "Fix the reported issues, then verify again." if must_fix
+                else "Do not claim the change is verified." if not_run
+                else "Fix only what your change caused."
             ),
             "files": [],
             "effects": [],
@@ -2075,6 +2134,7 @@ def _run_result(state: AgentGraphState, coder, verdict: dict, final: str, status
              "status": b.get("status", ""), "tests": list(b.get("failing") or []),
              "reason": b.get("reason", "")}
             for b in (state.get("baselines", {}) or {}).values()
+            if b.get("task_id") != "lint"  # style problems are not failures of the project
         ],
         phase="done",
         resumed_from=str(getattr(run, "resumed_from", "") or "") if run is not None else "",

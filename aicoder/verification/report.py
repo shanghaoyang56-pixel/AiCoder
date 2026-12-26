@@ -41,6 +41,7 @@ from pathlib import Path
 MAX_MESSAGE = 300
 MAX_DETAIL = 500
 MAX_FAILURES = 20  # what a report carries; the complete output stays in the log
+MAX_LINT = 200  # more: they are compared with the ones found before the run
 
 #: Stack frames that are never where the problem is: the JDK and the test and
 #: web frameworks.  The first frame outside them is the project's own code.
@@ -55,6 +56,11 @@ _TEST_CLASS = re.compile(r"(Test|Tests|IT|Spec)(\$.*)?$")
 _FRAME = re.compile(r"^\s*at\s+([\w$]+(?:\.[\w$]+)*)\.([\w$<>]+)\(([\w$.]+):(\d+)\)\s*$")
 _PYTEST_PLACE = re.compile(r"^(.+?):(\d+): (?:in )?([\w:.\[\]]+)\s*$", re.MULTILINE)
 _TSC = re.compile(r"^(.+?)\((\d+),(\d+)\): error (TS\d+): (.*)$", re.MULTILINE)
+# ruff's concise form and flake8: ``path:line:col: CODE message``; ruff's
+# full form: ``CODE message`` with `` --> path:line:col`` on the next line
+_LINT_LINE = re.compile(r"^(.+?):(\d+):\d+: ([A-Z]+\d+|[a-z]+(?:-[a-z]+)+):? (?:\[\*\] )?(.*)$", re.MULTILINE)
+_LINT_BLOCK = re.compile(
+    r"^([A-Z]+\d+|[a-z]+(?:-[a-z]+)+):? (?:\[\*\] )?(.*)\n\s*--> (.+?):(\d+):\d+\s*$", re.MULTILINE)
 _PY_FILE = re.compile(r'^\s*File "(.+?)", line (\d+)', re.MULTILINE)
 _PY_ERROR = re.compile(r"^\s*([\w.]*(?:Error|Exception|Warning)): (.*)$")
 _MAVEN_SOURCE = re.compile(r"^\[ERROR\]\s*(.+?):\[(\d+),(\d+)\]\s*(.*)$", re.MULTILINE)
@@ -91,7 +97,7 @@ class CheckReport:
     """What one finished check said, beyond its exit code.
 
     ``failures``      structured problems, at most ``MAX_FAILURES``
-    ``kind``          "tests" | "build" | "syntax" | "types" | "" — what failed
+    ``kind``          "tests" | "build" | "syntax" | "types" | "lint" | "" — what failed
     ``environment``   a reason code when the run failed for reasons that are
                       not in the code; nothing here is repaired by editing
     ``preview``       the short human-readable excerpt kept on the result
@@ -152,6 +158,9 @@ def collect(
         return CheckReport(_tsc(output), "types", "", _diagnostics(output, _TSC))
     if task.task_id == "syntax_check":
         return CheckReport(_python_syntax(output), "syntax", "", _tail(output))
+    if task.task_id == "lint":
+        found = _lint(output)
+        return CheckReport(found, "lint" if found else "", "", _tail(output))
     return CheckReport(preview=_tail(output))
 
 
@@ -459,6 +468,25 @@ def _python_syntax(output: str) -> list[dict]:
             "message": message,
             "location": f"{m.group(1)}:{m.group(2)}",
             "detail": _clip("\n".join(following[:2]), MAX_DETAIL),
+        })
+    return failures
+
+
+def _lint(output: str) -> list[dict]:
+    """One entry per problem.  Its name — file, rule, message, and a counter
+    for repeats — holds no line number of its own: an edit above moves an old
+    problem without making it a new one."""
+    found = [(m[1], m[2], m[3], m[4]) for m in _LINT_LINE.finditer(output)]
+    found += [(m[3], m[4], m[1], m[2]) for m in _LINT_BLOCK.finditer(output)]
+    seen: dict[str, int] = {}
+    failures = []
+    for path, line, code, message in found[:MAX_LINT]:
+        path, message = path.replace("\\", "/"), message.strip()
+        name = f"{path} {code} " + re.sub(r"\bline \d+", "line N", message)
+        seen[name] = seen.get(name, 0) + 1
+        failures.append({
+            "test": name if seen[name] == 1 else f"{name} (#{seen[name]})",
+            "kind": "lint", "message": "", "location": f"{path}:{line}", "detail": "",
         })
     return failures
 

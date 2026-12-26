@@ -510,9 +510,11 @@ def fold_event(p: Progress, ev) -> None:
         p.verification.setdefault(iteration, []).append(dict(payload))
     elif kind == "baseline_result":
         key = f"{payload.get('task_id', '')}@{payload.get('project', '') or '.'}"
+        earlier = (p.baselines.get(key) or {}).get("failing", []) if payload.get("task_id") == "lint" else []
         p.baselines[key] = {k: payload.get(k) for k in
                             ("task_id", "project", "status", "reason", "error_message", "failing", "signature")}
-        p.baselines[key]["failing"] = list(payload.get("failing_tests") or [])
+        # one lint entry per project, taken file by file
+        p.baselines[key]["failing"] = list(dict.fromkeys(earlier + list(payload.get("failing_tests") or [])))
 
 
 def recover(events, run_id: str = "") -> Progress:

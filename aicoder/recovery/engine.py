@@ -35,7 +35,7 @@ def decide_recovery_action(
     if error_type == "verification_failed" and context.failure_class == "preexisting":
         return RecoveryDecision(
             action="none",
-            reason=f"Tests of '{context.task_id}' were already failing before this run; "
+            reason=f"The failures of '{context.task_id}' were already failing before this run; "
                    f"not retried.",
             next_hint="",
         )
