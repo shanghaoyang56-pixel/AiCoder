@@ -110,6 +110,11 @@ class AgentAppRunner:
             budget = spec.budget if isinstance(spec.budget, RunBudget) else None
             budget = budget or _coder_budget(coder) or RunBudget()
 
+        # From the command line (or the attempt being continued), never from the model.
+        allow_test_changes = (
+            getattr(coder, "allow_test_changes", False) is True or bool(resuming and old.allow_test_changes)
+        )
+
         run = RunContext(
             run_id=new_run_id(),
             session_id=session_id,
@@ -118,6 +123,7 @@ class AgentAppRunner:
             goal=resume.goal if resuming else spec.goal,
             expect_change=expect_change,
             required_checks=required_checks,
+            allow_test_changes=allow_test_changes,
         )
         run.pid = os.getpid()
         run.resumed_from = resume.run_id if resuming else ""
@@ -180,6 +186,7 @@ class AgentAppRunner:
                 # The task's requirements, fixed at start (H06)
                 "expect_change": expect_change,
                 "required_checks": list(required_checks),
+                "allow_test_changes": allow_test_changes,
                 "model_finished": False,
                 "nudges_used": 0,
                 "halt_requested": False,

@@ -118,6 +118,11 @@ def get_parser():
         help="禁用自动提交（但仍使用 Git 仓库信息）",
     )
     parser.add_argument(
+        "--allow-test-changes",
+        action="store_true",
+        help="允许改动原有测试（默认：改动了原有测试的运行即使检查通过也只算 unverified）",
+    )
+    parser.add_argument(
         "--map-tokens",
         type=int,
         default=1024,
@@ -440,6 +445,8 @@ def main(argv=None):
     except Exception as err:
         io.tool_error(f"Failed to create coder: {err}")
         return 1
+
+    coder.allow_test_changes = args.allow_test_changes
 
     # 关联 Git 仓库到 Coder
     if repo:

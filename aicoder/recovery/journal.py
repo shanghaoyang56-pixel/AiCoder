@@ -39,6 +39,7 @@ from typing import Any
 
 from ..events.types import DURABLE_KINDS
 from ..tools.result import FileEffect, digest_bytes, file_digest, unknown_scope_effect, unseen_scope_effect
+from ..verification.existing_tests import KEPT_TESTS
 from ..workspace import baseline as workspace_baseline
 from ..workspace.baseline import WorkspaceBaseline
 
@@ -320,6 +321,7 @@ class Progress:
     goal: str = ""
     expect_change: bool | None = None
     required_checks: list[str] = field(default_factory=list)
+    allow_test_changes: bool = False
     started_at: float = 0.0
     pid: int = 0
     budget_limits: dict = field(default_factory=dict)
@@ -457,6 +459,7 @@ def fold_event(p: Progress, ev) -> None:
         p.goal = str(payload.get("goal", "") or "")
         p.expect_change = payload.get("expect_change")
         p.required_checks = list(payload.get("required_checks") or [])
+        p.allow_test_changes = bool(payload.get("allow_test_changes", False))
         p.started_at = float(payload.get("started_at", 0.0) or 0.0)
         p.pid = int(payload.get("pid", 0) or 0)
         p.budget_limits = dict(payload.get("budget") or {})
@@ -510,6 +513,10 @@ def fold_event(p: Progress, ev) -> None:
         p.verification.setdefault(iteration, []).append(dict(payload))
     elif kind == "baseline_result":
         key = f"{payload.get('task_id', '')}@{payload.get('project', '') or '.'}"
+        if payload.get("task_id") == KEPT_TESTS:  # one entry, filled file by file; the first record counts
+            tests = {**(payload.get("tests") or {}), **((p.baselines.get(key) or {}).get("tests") or {})}
+            p.baselines[key] = {"task_id": KEPT_TESTS, "project": "", "status": "recorded", "tests": tests}
+            return
         earlier = (p.baselines.get(key) or {}).get("failing", []) if payload.get("task_id") == "lint" else []
         p.baselines[key] = {k: payload.get(k) for k in
                             ("task_id", "project", "status", "reason", "error_message", "failing", "signature")}

@@ -805,6 +805,10 @@ layer enforces; the model is never its own permission administrator.
   answered instead and read `a|b` as plain text. The `grep` step is gone, and
   the Python fallback now agrees with ripgrep on case and file patterns. A
   broken regex is an error, and results left out are mentioned
+- **Rewriting a failing test counted as success.** A run that alters tests from
+  before it (an assertion, a removed test, a skip mark, `conftest.py`) now ends
+  `unverified / tests_changed` when its checks pass. Adding tests is fine;
+  `--allow-test-changes` is for tasks that are meant to alter them
 
 **What the first Linux run found** (CI on the pushed tree, 2026-12-24: 9
 failures, 2272 passed — none of it reachable from the Windows machine the

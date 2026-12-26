@@ -288,6 +288,7 @@ class RunContext:
     goal: str = ""
     expect_change: bool | None = None
     required_checks: tuple[str, ...] = ()
+    allow_test_changes: bool = False  # the run may alter existing tests and still succeed
     started_at: float = field(default_factory=time.time)
     step_store: Any = None
     # Paths that already had uncommitted changes when the run started — the
@@ -315,6 +316,7 @@ class RunContext:
             "goal": self.goal[:500],
             "expect_change": self.expect_change,
             "required_checks": list(self.required_checks),
+            "allow_test_changes": self.allow_test_changes,
             "started_at": self.started_at,
             "pid": self.pid,
             "resumed_from": self.resumed_from,

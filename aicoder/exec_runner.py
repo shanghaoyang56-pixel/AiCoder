@@ -69,7 +69,7 @@ def add_exec_parser(subparsers) -> None:
     parser.add_argument("--stop-file", metavar="FILE",
                         help="a file whose existence asks the run to stop: it ends cancelled at its next safe point, "
                              "exit code 6 (for a caller that cannot signal the process)")
-    # The four below exist on the root parser too.  ``SUPPRESS`` keeps this
+    # The five below exist on the root parser too.  ``SUPPRESS`` keeps this
     # parser from overwriting a value given BEFORE the subcommand
     # (``aicoder --model X exec …``) with a default of its own.
     parser.add_argument("--model", "-m", default=argparse.SUPPRESS,
@@ -80,6 +80,9 @@ def add_exec_parser(subparsers) -> None:
                         help="do not use Git: no baseline, no auto-commit")
     parser.add_argument("--no-auto-commits", action="store_true", default=argparse.SUPPRESS,
                         help="never commit, even after a success")
+    parser.add_argument("--allow-test-changes", action="store_true", default=argparse.SUPPRESS,
+                        help="the task is meant to alter existing tests; without this, a run that does "
+                             "ends unverified even if every check passes (adding tests is always fine)")
     return parser
 
 
@@ -229,6 +232,7 @@ def _run(args, io: ExecIO) -> int:
         except (FileNotFoundError, ImportError):
             coder.repo = None
     coder.run_budget = budget
+    coder.allow_test_changes = bool(getattr(args, "allow_test_changes", False))
     io.tool_output(f"workspace: {coder.root}")
     io.tool_output(f"approve: {getattr(args, 'approve', 'ask')}   budget: "
                    + ", ".join(f"{k}={v}" for k, v in budget.effective().items()))
