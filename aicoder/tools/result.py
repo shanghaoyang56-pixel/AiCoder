@@ -35,8 +35,11 @@ class TextBlock:
 #   created / modified  a real change to the workspace (a valid change)
 #   unchanged           the write landed byte-identical content — NOT a change
 #   unknown             the tool may have changed files but the scope is not
-#                       known (shell commands; H13 adds diff scanning)
-FILE_EFFECT_ACTIONS = ("created", "modified", "unchanged", "unknown")
+#                       known (a shell command git cannot account for)
+#   unseen              a shell command ran and git showed every change it
+#                       made to the workspace; what git cannot see (ignored
+#                       files, anything outside the workspace) was not checked
+FILE_EFFECT_ACTIONS = ("created", "modified", "unchanged", "unknown", "unseen")
 
 
 def digest_bytes(data: bytes) -> str:
@@ -140,6 +143,12 @@ def write_effect(
 def unknown_scope_effect(tool: str) -> FileEffect:
     """Marker for a tool that may have changed files with an unknown scope."""
     return FileEffect(action="unknown", tool=tool)
+
+
+def unseen_scope_effect(tool: str) -> FileEffect:
+    """Marker next to the visible effects of a command: what git cannot see
+    of it was not checked.  Reported to the reader, no obstacle to success."""
+    return FileEffect(action="unseen", tool=tool)
 
 
 @dataclass

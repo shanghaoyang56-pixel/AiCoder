@@ -139,6 +139,7 @@ class TestTouchedFiles:
             "deleted": ["/w/gone.py"],
             "versions": {},        # file versions, filled by apply_effects
             "unresolved": 0,       # unknown-scope (shell) tool calls
+            "unseen": 0,           # shell commands git accounts for
         }
         assert t.all() == ["/w/gone.py", "/w/new.py", "/w/old.py"]
         assert len(t) == 3 and bool(t)

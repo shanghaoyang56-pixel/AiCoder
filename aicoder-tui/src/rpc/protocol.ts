@@ -215,6 +215,7 @@ export interface RunResultPayload {
   task_id?: string;
   changed_files?: Record<string, string>;
   unresolved_changes?: number;
+  unseen_commands?: number;
   checks?: CheckView[];
   unmet?: string[];
   rejected?: { tool_name?: string; reason?: string; by?: string }[];

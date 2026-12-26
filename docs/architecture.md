@@ -81,7 +81,7 @@ flowchart TD
 - **标识各有寿命**（`harness/result.py`）：`session_id` 是对话，`task_id` 是目标，`run_id` 是一次尝试，`tool_call_id` 是尝试里的一次调用。同一次对话里连续两个任务互不继承对方的变更、拒绝记录和预算。
 - **检查分两档**（`verification/planner.py` 的 `stage`）：写入后跑轻量检查（语法等）；项目自带的测试套件只在模型说“完成”时跑一次，不在每次写入后都跑。要求测试的检查，会在本次运行第一次写入之前先跑一遍基线，用来区分“运行前就失败的用例”。
 - **终态只写一次**，由 `AgentAppRunner.run_turn` 的 `finally` 保证；图里的 `phase` 只表示执行到哪一步，不承载结论。
-- **自动提交的三个前提**（`harness/completion.py`、`coders/base_coder.py` 的 `auto_commit`）：运行成功、变更归属明确（没有范围未知的 Shell 命令）、被改的文件在运行开始时没有未提交改动。只提交 agent 改过的文件，从不 `commit -a`。
+- **自动提交的三个前提**（`harness/completion.py`、`coders/base_coder.py` 的 `auto_commit`）：运行成功、变更归属明确（没有范围未知的操作）、被改的文件在运行开始时没有未提交改动。只提交 agent 改过的文件，从不 `commit -a`。
 
 ## 3. 结果怎么判定
 
@@ -109,7 +109,7 @@ flowchart TD
 
 - 一条检查只对它实际看过的文件版本有效：结果里带 `files = {路径: sha256}`，文件之后再被改写，这条证据就不再作数，退出前会对“最后一次检查之后又变了的文件”重验。
 - 没有运行的检查不是通过：被拒绝、缺解释器、超时都各有原因码。
-- Shell 命令可能改了任何东西：Git 看得见的变化记为真实效果，其余保留“范围未知”标记，运行以 `unverified / unknown_change_scope` 结束，不报成功。
+- Shell 命令可能改了任何东西：Git 看得见的变化记为真实效果，和其他改动一样要通过检查；都通过就可以是 `succeeded`，原因里注明被忽略的文件和工作区外的影响未核实（`unseen_commands`）。Git 说不清时——不在 Git 仓库、命令删了文件、提交或切换了分支、生成了嵌套仓库、改动超过扫描上限——保留“范围未知”标记，以 `unverified / unknown_change_scope` 结束。
 - 环境问题不占修复轮：Maven、JDK、TypeScript 缺失时检查记为 `error`，结果是 `unverified / evidence_missing`，不会让模型去“修”一个代码改不了的问题。
 
 ## 4. 验证

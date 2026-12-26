@@ -36,9 +36,12 @@ class TouchedFiles:
     versions: dict[str, str] = field(default_factory=dict)
     # Tool calls that may have changed files with an unknown scope (shell).
     # ``apply_effects`` counts them here; the completion judge never reports
-    # such a run as verified.  W5 / H13 adds what a scan saw of the command
-    # as real effects next to the mark.
+    # such a run as verified.
     unresolved: int = 0
+    # Shell commands whose changes to the workspace git showed in full: they
+    # are in the ledger as real effects.  What git cannot see was not checked;
+    # the result says so.
+    unseen: int = 0
 
     def record(self, path: str, action: str) -> None:
         """Record ``path`` under ``action`` in {created, modified, deleted}.
@@ -63,13 +66,15 @@ class TouchedFiles:
         Returns the number of *new valid changes*: effects that moved a path
         to a version the ledger had not seen.  ``unchanged`` writes are not
         changes and are ignored; ``unknown`` only counts toward
-        :attr:`unresolved`.
+        :attr:`unresolved`, ``unseen`` toward :attr:`unseen`.
         """
         new_changes = 0
         for raw in effects or ():
             effect = FileEffect.from_dict(raw)
             if effect.action == "unknown":
                 self.unresolved += 1
+            elif effect.action == "unseen":
+                self.unseen += 1
             elif effect.is_change:
                 if self.versions.get(effect.path) != effect.after:
                     new_changes += 1
@@ -102,18 +107,20 @@ class TouchedFiles:
         self.deleted.clear()
         self.versions.clear()
         self.unresolved = 0
+        self.unseen = 0
 
-    def restore(self, versions: dict[str, dict], unresolved: int = 0) -> None:
+    def restore(self, versions: dict[str, dict], unresolved: int = 0, unseen: int = 0) -> None:
         """Start from what an earlier attempt of the same task left on disk
         (W5 / H14): ``{path: {digest, action}}`` — only files that are still
-        exactly as that attempt wrote them — and the unknown-scope marks it
-        had.  Nothing is read or written here; the recovery verified the
+        exactly as that attempt wrote them — and the unknown-scope and
+        unseen marks it had.  Nothing is read or written here; the recovery verified the
         digests before calling this."""
         self.clear()
         for path, entry in versions.items():
             self.versions[path] = str(entry.get("digest", "") or "")
             self.record(path, str(entry.get("action", "modified") or "modified"))
         self.unresolved = int(unresolved or 0)
+        self.unseen = int(unseen or 0)
 
     def snapshot(self) -> dict:
         """Serializable form for trace / session persistence."""
@@ -123,6 +130,7 @@ class TouchedFiles:
             "deleted": sorted(self.deleted),
             "versions": dict(sorted(self.versions.items())),
             "unresolved": self.unresolved,
+            "unseen": self.unseen,
         }
 
     def summary(self) -> str:

@@ -197,6 +197,7 @@ def closing_result(progress: Progress, resumed_by: str = "", versions: dict | No
         run_id=progress.run_id, status="failed", finish_reason="interrupted", reason=reason,
         session_id=progress.session_id, task_id=progress.task_id,
         changed_files=left or dict(progress.versions), unresolved_changes=progress.unresolved,
+        unseen_commands=progress.unseen,
         budget={"limits": dict(progress.budget_limits), "used": dict(progress.budget_used),
                 "remaining": {}, "stopped": ""},
         started_at=progress.started_at or now, finished_at=now,

@@ -788,6 +788,13 @@ layer enforces; the model is never its own permission administrator.
   caches of pytest, mypy and ruff counted as changed files. `aicoder exec` logged
   the judge's `NO_CHANGE_NEEDED`, and the marker was not recognised when the
   model glued it to its last sentence
+- **A run in which the model tested its own work could not succeed.** Any shell
+  command left the change scope unknown. In a git repository the changes a
+  command makes are now checked like any other, and the run may succeed and be
+  committed; the result says that ignored files and effects outside the
+  workspace were not verified (`unseen_commands`). Still `unverified`: no git
+  repository, a deleted file, a commit or branch switch, a nested repository, too
+  many changes to scan
 
 **What the first Linux run found** (CI on the pushed tree, 2026-12-24: 9
 failures, 2272 passed — none of it reachable from the Windows machine the

@@ -141,6 +141,9 @@ class RunView:
     changed_files: dict[str, str] = field(default_factory=dict)  # path -> digest after the last write
     on_disk: dict[str, str] = field(default_factory=dict)  # path -> digest now ("" = gone)
     unresolved_changes: int = 0
+    # Shell commands whose visible changes are all in ``changed_files``: no
+    # obstacle to success, but the reader is told what was not checked.
+    unseen_commands: int = 0
     checks: list[dict] = field(default_factory=list)  # verification results, in order
     repair_rounds: int = 0  # verification rounds that had a failed required check
     rejections: list[dict] = field(default_factory=list)  # {tool_name, reason, by}
@@ -462,17 +465,21 @@ def evaluate_completion(view: RunView, policy: CompletionPolicy | None = None) -
             ev, unmet=unmet,
         )
 
+    unseen = (
+        f"运行过 {view.unseen_commands} 条 Shell 命令，Git 看不到的影响（被忽略的文件、工作区外）未核实。"
+        if view.unseen_commands else ""
+    )
     if declined and not unmet_items():
-        return _end(view, "succeeded", "answered", "模型说明这次请求不需要改动代码；没有文件被改。", ev)
+        return _end(view, "succeeded", "answered", "模型说明这次请求不需要改动代码；没有文件被改。" + unseen, ev)
 
     if not unmet_items():
         if changed and len(documents) == len(changed):
             return _end(view, "succeeded", "documents_only",
-                        f"只改动了文档，没有适用的检查，内容未经检查：{_names(documents)}。", ev)
+                        f"只改动了文档，没有适用的检查，内容未经检查：{_names(documents)}。" + unseen, ev)
         if changed:
             note = f"文档未经检查：{_names(documents)}。" if documents else ""
-            return _end(view, "succeeded", "checks_passed", "所有必需检查在最终版本上通过。" + note, ev)
-        return _end(view, "succeeded", "answered", "模型已作答，本任务不要求修改文件。", ev)
+            return _end(view, "succeeded", "checks_passed", "所有必需检查在最终版本上通过。" + note + unseen, ev)
+        return _end(view, "succeeded", "answered", "模型已作答，本任务不要求修改文件。" + unseen, ev)
 
     if view.rejections:
         # W6 / H16: "nobody could approve" is not "the user said no" — an

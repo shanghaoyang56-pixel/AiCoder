@@ -200,14 +200,26 @@ class TestExecContract:
         assert divider(root) == DIVIDER_BROKEN
         assert "nobody to ask" in proc.stderr
 
-    def test_shell_change_scope_is_unverified(self, tmp_path):
+    def test_a_shell_change_git_shows_is_judged_like_any_other(self, tmp_path):
         root = workspace(tmp_path, "shell")
         git(root, "init", "-q")  # what a shell command changed is seen through git (W5)
         proc = exec_run(root, "--approve", "edit", script=SHELL_WRITE)
+        stream = assert_contract(proc, "succeeded", 0)
+        assert stream.terminal["payload"]["finish_reason"] == "documents_only"
+        assert stream.terminal["payload"]["unseen_commands"] == 1
+        assert (root / "made.txt").is_file()
+
+    def test_shell_change_scope_is_unverified(self, tmp_path):
+        root = workspace(tmp_path, "shell-delete")
+        git(root, "init", "-q")
+        (root / "gone.txt").write_text("x\n", encoding="utf-8")
+        script = [say("Writing.", ("run_shell", {"command": "echo started > made.txt"})),
+                  say("Deleting.", ("run_shell", {"command": f'"{sys.executable}" -c "import os; os.remove(\'gone.txt\')"'})),
+                  say("Done.")]
+        proc = exec_run(root, "--approve", "edit", script=script)
         stream = assert_contract(proc, "unverified", 4)
         assert stream.terminal["payload"]["finish_reason"] == "unknown_change_scope"
         assert stream.terminal["payload"]["unresolved_changes"] == 1
-        assert (root / "made.txt").is_file()
 
     def test_budget_exhausted(self, tmp_path):
         root = workspace(tmp_path, "budget")

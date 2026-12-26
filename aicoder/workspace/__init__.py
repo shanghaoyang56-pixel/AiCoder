@@ -15,9 +15,10 @@ from .baseline import (
     index_changes,
     recapture,
     shell_effects,
+    accounted_for,
 )
 
 __all__ = [
     "MAX_ENTRIES", "FileVersion", "WorkspaceBaseline", "attributable", "capture", "delta",
-    "index_changes", "recapture", "shell_effects",
+    "index_changes", "recapture", "shell_effects", "accounted_for",
 ]

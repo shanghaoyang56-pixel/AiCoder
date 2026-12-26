@@ -189,6 +189,9 @@ class RunResult:
     turn_id: str = ""
     changed_files: dict[str, str] = field(default_factory=dict)
     unresolved_changes: int = 0
+    # Shell commands that ran and whose visible changes are all in
+    # ``changed_files``; what git cannot see of them was not checked.
+    unseen_commands: int = 0
     checks: list[dict] = field(default_factory=list)
     unmet: list[str] = field(default_factory=list)  # missing evidence / unmet requirements
     rejected: list[dict] = field(default_factory=list)  # tool calls the user / policy refused
@@ -232,6 +235,7 @@ class RunResult:
             "turn_id": self.turn_id,
             "changed_files": dict(self.changed_files),
             "unresolved_changes": self.unresolved_changes,
+            "unseen_commands": self.unseen_commands,
             "checks": [dict(c) for c in self.checks],
             "unmet": list(self.unmet),
             "rejected": [dict(r) for r in self.rejected],
@@ -356,11 +360,13 @@ class RunContext:
         return result
 
 
-def attach_workspace(result: RunResult, versions: dict[str, str], unresolved: int = 0) -> RunResult:
+def attach_workspace(result: RunResult, versions: dict[str, str], unresolved: int = 0,
+                     unseen: int = 0) -> RunResult:
     """Record what the run changed so far — used on every exit path, so an
     interrupted or failed run still tells the user which files it touched."""
     result.changed_files = dict(versions)
     result.unresolved_changes = int(unresolved or 0)
+    result.unseen_commands = int(unseen or 0)
     return result
 
 
