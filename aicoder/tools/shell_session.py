@@ -21,6 +21,7 @@ import sys
 import threading
 from collections.abc import Callable
 
+from ..python_env import shell_env
 from ..process_tree import CommandCancelled, run_tree  # noqa: F401 - CommandCancelled is re-exported
 
 MARKER = "__AICODER_STATE__"
@@ -162,6 +163,7 @@ def run_session_command(
     timeout: float,
     fallback_cwd: str,
     should_stop: Callable[[], bool] | None = None,
+    approved: bool = False,
 ) -> SessionCommandResult:
     """Execute one command in the session and update the session cwd.
 
@@ -174,13 +176,17 @@ def run_session_command(
     When *timeout* is over (``subprocess.TimeoutExpired``) or *should_stop*
     says so (:class:`CommandCancelled`), the command is ended together with
     every process it started.
+
+    ``python`` in the command is the one the checks use (``python_env``);
+    the workspace's own only when the command was *approved*, not when it
+    ran by itself.
     """
     session.interrupted.clear()
 
     def stop() -> bool:
         return session.interrupted.is_set() or (should_stop is not None and should_stop())
 
-    return _run_argv(session.wrap(command), timeout, session, fallback_cwd, stop)
+    return _run_argv(session.wrap(command), timeout, session, fallback_cwd, stop, shell_env(session.cwd, session.root, approved=approved))
 
 
 def _run_argv(
@@ -189,6 +195,7 @@ def _run_argv(
     session: ShellSession,
     fallback_cwd: str,
     should_stop: Callable[[], bool] | None = None,
+    env: dict[str, str] | None = None,
 ) -> SessionCommandResult:
     """Run a prepared shell script and decode the session state marker."""
     # Opt-in filesystem sandbox (bwrap / sandbox-exec where available)
@@ -211,16 +218,16 @@ def _run_argv(
             pass  # sandbox detection must never break command execution
     try:
         if argv is not None:
-            proc = _spawn_wrapped(argv, timeout, session.cwd, should_stop)
+            proc = _spawn_wrapped(argv, timeout, session.cwd, should_stop, env)
         else:
-            proc = _spawn(script, timeout, session.cwd, should_stop)
+            proc = _spawn(script, timeout, session.cwd, should_stop, env)
     except (FileNotFoundError, NotADirectoryError, OSError):
         # Session cwd vanished (deleted directory) — restart at the root.
         session.cwd = fallback_cwd
         if argv is not None:
-            proc = _spawn_wrapped(argv, timeout, fallback_cwd, should_stop)
+            proc = _spawn_wrapped(argv, timeout, fallback_cwd, should_stop, env)
         else:
-            proc = _spawn(script, timeout, fallback_cwd, should_stop)
+            proc = _spawn(script, timeout, fallback_cwd, should_stop, env)
     finally:
         if cleanup is not None:
             try:
@@ -257,7 +264,8 @@ def _run_argv(
     )
 
 
-def _spawn(script: str, timeout: float, cwd: str, should_stop: Callable[[], bool] | None = None):
+def _spawn(script: str, timeout: float, cwd: str, should_stop: Callable[[], bool] | None = None,
+           env: dict[str, str] | None = None):
     """Spawn one shell process in its own process group with a scrubbed env.
 
     The env scrub drops secret-looking variables so the child cannot reuse
@@ -271,7 +279,7 @@ def _spawn(script: str, timeout: float, cwd: str, should_stop: Callable[[], bool
         "encoding": "utf-8",
         "errors": "replace",
         "cwd": cwd,
-        "env": sanitize_env(),
+        "env": {**sanitize_env(), **(env or {})},
         # never the backend's own stdin: in --serve mode that is a pipe with
         # a read pending on it, and a child inheriting it hangs on Windows
         "stdin": subprocess.DEVNULL,
@@ -307,6 +315,7 @@ def _spawn(script: str, timeout: float, cwd: str, should_stop: Callable[[], bool
 
 def _spawn_wrapped(
     argv: list[str], timeout: float, cwd: str, should_stop: Callable[[], bool] | None = None,
+    env: dict[str, str] | None = None,
 ):
     """Run a pre-built sandbox argv (bwrap / sandbox-exec wrappers).
 
@@ -318,7 +327,7 @@ def _spawn_wrapped(
         "encoding": "utf-8",
         "errors": "replace",
         "cwd": cwd,
-        "env": sanitize_env(),
+        "env": {**sanitize_env(), **(env or {})},
     }
     if argv[:1] == ["bwrap"]:
         return run_tree(["bwrap", *argv[1:]], timeout, should_stop, **kwargs)

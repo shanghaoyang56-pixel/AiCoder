@@ -56,6 +56,7 @@ from .project import (
     kind_of,
     maven_command,
 )
+from ..python_env import python_with
 from .types import VerificationTask
 
 #: stage -> highest task level that runs then.
@@ -234,7 +235,7 @@ def _plan_project(
                 command=f"python -m pytest {' '.join(test_files)} -q",
                 # every failing test at once (no -x); the report goes to the
                 # agent state directory, and so does the cache
-                argv=[_python(), "-m", "pytest", *test_files, "-q", "--tb=short",
+                argv=[python_with("pytest", project.root, root), "-m", "pytest", *test_files, "-q", "--tb=short",
                       "-p", "no:cacheprovider", f"--junitxml={junit}"],
                 required=is_required("test_subset", py_ws),
                 timeout_ms=180_000,

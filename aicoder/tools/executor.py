@@ -33,6 +33,13 @@ def _is_retryable_error(error_msg: str) -> bool:
     return any(keyword in lower for keyword in RETRYABLE_ERRORS)
 
 
+def _shown_target(tool_call: ToolCall) -> str:
+    """What the call is about, for a one-line log: the command, or the path."""
+    value = tool_call.params.get("command") or tool_call.params.get("path") or ""
+    line = " ".join(str(value).split())
+    return f" — {line if len(line) <= 200 else line[:199] + '…'}" if line else ""
+
+
 class ToolCoordinator:
     def __init__(self):
         self._handlers: dict[str, ToolHandler] = {}
@@ -186,7 +193,7 @@ class ToolExecutor:
                 tool_call.name, tool_call.params, call_id=tool_call.id or None
             )
         else:
-            self._coder.io.tool_output("Executing: " + tool_call.name)
+            self._coder.io.tool_output("Executing: " + tool_call.name + _shown_target(tool_call))
 
         last_result = None
         retryable = getattr(handler, "retryable", True) is not False
