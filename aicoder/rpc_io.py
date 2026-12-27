@@ -469,8 +469,7 @@ class JsonRpcIO(InputOutput):
         self._notify("ready", self._build_status(coder))
 
         try:
-            from .commands import SwitchCoder
-            from .coders.base_coder import Coder
+            from .commands import SwitchCoder, switch_coder
 
             while self._running:
                 try:
@@ -515,7 +514,7 @@ class JsonRpcIO(InputOutput):
                                 kwargs = cmd_result.kwargs
                                 kwargs["io"] = self
                                 kwargs.setdefault("fnames", list(coder.abs_fnames))
-                                coder = Coder.create(**kwargs)
+                                coder = switch_coder(coder, kwargs)
                                 self._current_model_name = coder.main_model.name if coder.main_model else "unknown"
                             self._notify("status/update", self._build_status(coder))
                             continue
@@ -528,7 +527,7 @@ class JsonRpcIO(InputOutput):
                         kwargs = result.kwargs
                         kwargs["io"] = self
                         kwargs.setdefault("fnames", list(coder.abs_fnames))
-                        coder = Coder.create(**kwargs)
+                        coder = switch_coder(coder, kwargs)
                         self._current_model_name = coder.main_model.name if coder.main_model else "unknown"
                     self._notify("status/update", self._build_status(coder, "idle"))
 

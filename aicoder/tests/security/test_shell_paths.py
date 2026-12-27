@@ -1,4 +1,4 @@
-"""mkdir / touch / cat run without a prompt only on paths inside the workspace."""
+"""mkdir / touch / cat / ls run without a prompt only on paths inside the workspace."""
 import os
 import sys
 from types import SimpleNamespace
@@ -169,3 +169,41 @@ def test_a_round_runs_in_the_order_it_was_made(root):
     assert all(o["success"] for o in observations), observations
     assert (root / "sub" / "x").exists() and not (root / "x").exists()
     assert (root / "first").exists() and (root / "last").exists()
+
+
+@pytest.mark.parametrize("command", [
+    "ls", "ls -la", "ls -lah --color=auto sub", "ls sub a.txt", "ls sub/..", "ls -R", "ls -- sub", "LS sub", "dir", "dir sub",
+])
+def test_listing_the_workspace_needs_no_prompt(command, root):
+    assert behavior(command, root) == behavior(command, root, "sniff") == "allow"
+
+
+@pytest.mark.parametrize("command", [
+    "ls ..", "ls -la ../", "ls /", "ls sub ../..", "ls ~", "ls ~/.ssh", "ls $HOME", "ls -l$X", "ls --color=$X", "ls %USERPROFILE%",
+    'ls ".."', "ls *", "ls {sub,..}", "ls -LR", "ls -L sub", "ls -R --dereference", "ls --deref", "dir ..", "dir -L",
+])
+def test_listing_anything_else_is_not_automatic(command, root):
+    assert behavior(command, root) == "ask"
+    assert behavior(command, root, "plan") == behavior(command, root, "sniff") == "deny"
+
+
+def test_a_bare_ls_lists_the_directory_the_shell_is_in(root):
+    assert behavior("ls -la", root, cwd=root / "sub") == "allow"
+    assert behavior("ls ..", root, cwd=root / "sub") == "allow"
+    assert behavior("ls -la", root, cwd=root.parent) == "ask"
+    assert behavior("ls", root, "sniff", cwd=root.parent) == "deny"
+
+
+@pytest.mark.parametrize("command", ["dir /b", "dir /s /a:h /o-n sub"])
+def test_a_slash_is_a_switch_only_to_cmd(command, root, monkeypatch):
+    monkeypatch.setattr("aicoder.shell_policy.sys.platform", "linux")
+    assert behavior(command, root) == "ask"
+    monkeypatch.setattr("aicoder.shell_policy.sys.platform", "win32")
+    assert behavior(command, root) == "allow"
+    assert behavior("dir /b ..", root) == behavior("ls /b", root) == "ask"
+
+
+@posix
+def test_ls_of_a_symlink_out_of_the_workspace_asks(root):
+    (root / "out").symlink_to(root.parent)
+    assert behavior("ls out", root) == behavior("ls out/", root) == "ask"

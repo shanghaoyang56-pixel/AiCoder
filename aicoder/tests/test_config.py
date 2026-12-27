@@ -40,7 +40,7 @@ class TestModelOverrides:
 class TestSettings:
     def test_defaults(self):
         s = Settings()
-        assert s.default_model == "deepseek/deepseek-chat"
+        assert s.default_model == "deepseek/deepseek-flash"
         assert s.auto_commits is True
         assert s.stream is True
         assert s.verbose is False
@@ -72,7 +72,7 @@ class TestResolveConfigPath:
 class TestLoadSettings:
     def test_missing_file_returns_defaults(self, tmp_path):
         s = load_settings(str(tmp_path / "nonexistent.json"))
-        assert s.default_model == "deepseek/deepseek-chat"
+        assert s.default_model == "deepseek/deepseek-flash"
 
     def test_valid_file(self, tmp_path):
         config = tmp_path / "settings.json"

@@ -23,6 +23,21 @@ class SwitchCoder(Exception):
         self.kwargs: dict[str, Any] = kwargs
 
 
+#: What the user set for the session, on the coder: another model keeps it.
+_SESSION_SETTINGS = ("_approval", "run_budget", "allow_test_changes")
+
+
+def switch_coder(old: Coder, kwargs: dict[str, Any]) -> Coder:
+    """The coder a :class:`SwitchCoder` asks for, with *old*'s session settings."""
+    from .coders.base_coder import Coder
+
+    new = Coder.create(**kwargs)
+    for name in _SESSION_SETTINGS:
+        if hasattr(old, name):
+            setattr(new, name, getattr(old, name))
+    return new
+
+
 class Commands:
     """斜杠命令管理器"""
 
@@ -516,6 +531,20 @@ class Commands:
         self.coder._approval.settings.yolo = not current
         state = "ON" if self.coder._approval.settings.yolo else "OFF"
         self.io.tool_output(f"YOLO mode: {state}")
+
+    def cmd_allow_test_changes(self, args: str) -> None:
+        """允许或禁止之后的运行改动原有测试（只在本次会话有效）。用法: /allow-test-changes [on|off]"""
+        word = args.strip().lower()
+        if word not in ("", "on", "off"):
+            self.io.tool_error("Usage: /allow-test-changes [on|off]")
+            return
+        allowed = word == "on" if word else getattr(self.coder, "allow_test_changes", False) is not True
+        self.coder.allow_test_changes = allowed
+        self.io.tool_output(
+            "Changes to existing tests: ALLOWED — the next runs may alter them and still succeed, until /allow-test-changes off"
+            if allowed else
+            "Changes to existing tests: NOT ALLOWED — a run that alters them ends unverified"
+        )
 
     def cmd_sniff(self, args: str) -> None:
         """嗅探模式（只读调查，识别构石痕迹，追踪异味来源）"""

@@ -80,6 +80,7 @@ curl.exe -s -X POST localhost:8765/tasks/<id>/cancel
       "script": "samples/scripts/divider-a.fix.json",
       "approve": "edit",
       "require": [],
+      "allow_test_changes": false,
       "budget": {},
       "env": {}
     }
@@ -94,6 +95,7 @@ curl.exe -s -X POST localhost:8765/tasks/<id>/cancel
 | `script` | 脚本模型的脚本文件（`--script`），不需要密钥；不写就调用真实模型 |
 | `approve` | `--approve` 的档位：`ask`、`edit`（不写就是它）、`yolo` |
 | `require` | 任务必须通过的检查（`--require`），例如 `["project_tests"]` |
+| `allow_test_changes` | `true` 时任务可以改动原有的测试（`--allow-test-changes`），不写就是 `false`。请求不能改它；同一个目录可以用两个名称登记，一个允许、一个不允许 |
 | `budget` | 预算（`--budget`）：`max_model_calls`、`max_tool_calls`、`max_repairs`、`max_seconds`、`max_stall_repeats` |
 | `env` | 额外传给 Worker 的环境变量（测试用它注入 `AICODER_FAULT`） |
 

@@ -16,7 +16,7 @@ keys ignored, independent of the pydantic Settings schema):
 
     "routing": {
       "enabled": true,
-      "fast_model": "deepseek/deepseek-chat",
+      "fast_model": "deepseek/deepseek-flash",
       "fast_modes": ["sniff"],
       "fast_threshold_tokens": 3000
     }

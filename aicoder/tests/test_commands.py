@@ -18,6 +18,28 @@ def cmds(mock_coder_cmds):
     return Commands(io=io, coder=mock_coder_cmds)
 
 
+def test_allow_test_changes_is_switched_by_the_user(cmds):
+    cmds.coder.allow_test_changes = False
+    for line, expected in [("/allow-test-changes", True), ("/allow-test-changes", False), ("/allow-test-changes on", True),
+                           ("/allow-test-changes on", True), ("/allow-test-changes maybe", True), ("/allow-test-changes off", False)]:
+        cmds.run(line)
+        assert cmds.coder.allow_test_changes is expected, line
+    assert "/allow-test-changes" in cmds.get_commands()
+
+
+def test_another_model_keeps_what_the_user_set_for_the_session(monkeypatch):
+    from types import SimpleNamespace
+
+    from aicoder.coders.base_coder import Coder
+    from aicoder.commands import switch_coder
+
+    monkeypatch.setattr(Coder, "create", lambda **kwargs: SimpleNamespace(_approval=None, made_with=kwargs))
+    old = SimpleNamespace(_approval="approval", run_budget="budget", allow_test_changes=True)
+    new = switch_coder(old, {"main_model": "m"})
+    assert (new._approval, new.run_budget, new.allow_test_changes) == ("approval", "budget", True)
+    assert new.made_with == {"main_model": "m"}
+
+
 class TestParseQuotedFilenames:
     def test_simple_space_separated(self):
         assert _parse_quoted_filenames("a.py b.py") == ["a.py", "b.py"]

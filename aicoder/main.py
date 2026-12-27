@@ -481,7 +481,7 @@ def main(argv=None):
         return 0
 
     # 【CLI】启动纯 CLI 主循环
-    from .commands import SwitchCoder
+    from .commands import SwitchCoder, switch_coder
 
     try:
         if args.message:
@@ -493,7 +493,7 @@ def main(argv=None):
                     kwargs = result.kwargs
                     kwargs["io"] = io
                     kwargs.setdefault("fnames", list(coder.abs_fnames))
-                    coder = Coder.create(**kwargs)
+                    coder = switch_coder(coder, kwargs)
                     # 重新关联 Git
                     if not args.no_git:
                         try:
