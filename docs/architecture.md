@@ -109,6 +109,7 @@ flowchart TD
 判定只看证据，不看模型的说法（见 [resume-evidence.md 的取舍二](resume-evidence.md#取舍二为什么旧的验证结果会失效)）：
 
 - 一条检查只对它实际看过的文件版本有效：结果里带 `files = {路径: sha256}`，文件之后再被改写，这条证据就不再作数，退出前会对“最后一次检查之后又变了的文件”重验。
+- 相关测试和 Shell 命令用同一个 Python：项目自己的 `.venv` / `venv`，没有就用已激活的虚拟环境，再没有就用 AiCoder 自己的。项目的环境里没有 pytest 时，检查退回用 AiCoder 的。不经确认就自动执行的命令不使用工作区里的虚拟环境。
 - 没有运行的检查不是通过：被拒绝、缺解释器、超时都各有原因码。
 - Shell 命令可能改了任何东西：Git 看得见的变化记为真实效果，和其他改动一样要通过检查；都通过就可以是 `succeeded`，原因里注明被忽略的文件和工作区外的影响未核实（`unseen_commands`）。Git 说不清时——不在 Git 仓库、命令删了文件、提交或切换了分支、生成了嵌套仓库、改动超过扫描上限——保留“范围未知”标记，以 `unverified / unknown_change_scope` 结束。
 - 环境问题不占修复轮：Maven、JDK、TypeScript 缺失时检查记为 `error`，结果是 `unverified / evidence_missing`，不会让模型去“修”一个代码改不了的问题。

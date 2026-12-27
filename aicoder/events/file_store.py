@@ -135,4 +135,12 @@ class FileEventBackend:
         return max((int(getattr(e, "seq", -1) or -1) for e in self._load()), default=-1)
 
     def _ensure_dir(self) -> None:
-        os.makedirs(os.path.dirname(self._path), exist_ok=True)
+        events = os.path.dirname(self._path)
+        os.makedirs(events, exist_ok=True)
+        # Our records are not the project's files. Ignored from in here, so the
+        # project's own .gitignore stays as it is; mcp.json is the user's.
+        try:
+            with open(os.path.join(os.path.dirname(events), ".gitignore"), "x", encoding="utf-8") as f:
+                f.write("*\n!/mcp.json\n")
+        except OSError:
+            pass  # already there, or not writable

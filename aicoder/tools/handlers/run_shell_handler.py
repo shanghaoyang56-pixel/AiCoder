@@ -133,6 +133,7 @@ def _run_shell_impl(tool_call: ToolCall, coder) -> ToolResult:
         result = run_session_command(
             session, command, timeout, coder.root,
             should_stop=lambda: getattr(coder.io, "cancel_requested", False) is True,
+            approved=level not in (RiskLevel.SAFE, RiskLevel.LOW),
         )
         fault_point("w5_after_shell")
         elapsed = time.time() - start_time

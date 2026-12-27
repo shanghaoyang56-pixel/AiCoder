@@ -829,6 +829,12 @@ layer enforces; the model is never its own permission administrator.
   repository (so no more auto-commits), approvals, budget and `--no-auto-commits`
   were dropped, and plan or sniff mode silently became act. Only the model
   changes now
+- **Shell commands and checks used different Pythons**, so the model was told
+  "No module named pytest" where the checks had just run it. Both now use the
+  project's `.venv` / `venv`, else the activated environment, else AiCoder's. A
+  command that runs without a prompt never gets the workspace's own
+- `aicoder exec` and the plain CLI show the command or path of each tool call
+- `.aicoder/` no longer shows up as untracked: it holds its own `.gitignore`
 
 **What the first Linux run found** (CI on the pushed tree, 2026-12-24: 9
 failures, 2272 passed — none of it reachable from the Windows machine the
