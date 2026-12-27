@@ -81,7 +81,7 @@ aicoder exec --json --approve edit "…"     # 给程序读的结果：一行一
 
 模型名按供应方前缀找对应的 `*_API_KEY`（`deepseek/`、`openai/`、`anthropic/`、`gemini/` 等）。没有密钥时 `aicoder exec` 直接说明并返回 2，不会逐题报失败。
 
-**把 `default_model` 改成供应商当前提供的型号。** 模板和代码里的默认值 `deepseek/deepseek-chat`、别名 `machao-flash` 都是按 DeepSeek 早期的型号名写的；2026-12-22 查询 DeepSeek 的模型列表，当前提供的是 `deepseek-flash`（V4.1-Flash）和 `deepseek-v4-pro`，所以要用 `deepseek/deepseek-flash` 这样的写法。没登记的型号名按默认的 Token 上限处理（输入 131072、输出 8192）。
+**默认型号是 `deepseek/deepseek-flash`。** 别名 `machao-flash` 指向它，`machao-pro` 指向 `deepseek/deepseek-v4-pro`（单价更高）。旧型号 `deepseek-chat`、`deepseek-reasoner` 已在 2026-07-24 停用：如果你的 `~/.aicoder/settings.json` 是以前生成的，请把里面的 `default_model` 改过来，已有的配置文件不会自动更新。没登记的型号名按默认的 Token 上限处理（输入 131072、输出 8192）。
 
 **真实模型只做过一次冒烟，不是评测。** 这一轮改动之后，用 `deepseek/deepseek-flash` 做过一次真实调用（模型正常返回；共 4 次模型调用、3 次工具调用，没有改动任何文件）。真实模型的评测和 A/B 实验（计划里的 H18）没有运行，见 [docs/evaluation.md](docs/evaluation.md)。第一次在 TUI 里用真实模型时暴露并修掉了四个问题（子进程继承后端的标准输入会挂住、界面在运行结束后卡在 streaming、审批提示不写明命令、闲聊被当成改代码任务），见 CHANGELOG 的 Fixed 和 Changed。之后又在 TUI 里用同一句问候复核过几次：模型只回答、不改代码，运行以“已回答”结束。仍待处理的一件：这个型号的 Token 用量没有被实测到（显示为估算，输出记 0、费用记 0.0）。
 
@@ -135,7 +135,7 @@ java -jar aicoder-server\target\aicoder-server-0.1.0.jar --aicoder.server.regist
 
 ## 权限与审批
 
-- 安全命令（`ls`、`git status`、`cat` 等）自动放行；文件编辑需要审批；危险命令（`rm -rf /`、`mkfs` 等）绝对禁止。
+- 安全命令（工作区内的 `ls`、`git status`、`cat` 等）自动放行；文件编辑需要审批；危险命令（`rm -rf /`、`mkfs` 等）绝对禁止。
 - `--yolo` 或 `--auto-approve` 可跳过审批（危险命令仍禁止）。`aicoder exec` 的权限只由命令行 `--approve ask|edit|yolo` 决定，用户保存的设置只提供防护项。
 - 验证命令默认只自动放行 Python 语法检查；`tsc`、`pytest`、`mvn` 需要更高的授权档（`--approve edit` 覆盖它们）。未获授权的检查如实记为 `not_authorized`，不算通过。
 - 沙箱（`settings.json` 的 `sandbox` 段，默认关闭）：Shell 子进程的内存 / 进程数 / CPU 时间上限和写路径白名单告警；`filesystem: true` 在 Linux / macOS 启用文件系统沙箱，**Windows 不支持**。

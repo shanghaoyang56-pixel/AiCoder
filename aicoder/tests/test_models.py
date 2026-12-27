@@ -1,4 +1,6 @@
 """Unit tests for models.py — model registry, resolution, capabilities."""
+import json
+
 import pytest
 from aicoder.models import (
     Model,
@@ -91,9 +93,20 @@ class TestModel:
 
     def test_backend_model_mapping(self):
         m = Model("machao-flash")
-        assert m.backend_model == "deepseek/deepseek-chat"
+        assert m.backend_model == "deepseek/deepseek-flash"
         m2 = Model("machao-pro")
-        assert m2.backend_model == "deepseek/deepseek-reasoner"
+        assert m2.backend_model == "deepseek/deepseek-v4-pro"
+
+    def test_no_default_names_a_retired_model(self):
+        from aicoder.config import CONFIG_TEMPLATE, Settings
+        from aicoder.models import MACHO_BACKEND_MAP, RETIRED_MODELS, list_model_names
+
+        used = {json.loads(CONFIG_TEMPLATE)["default_model"], Settings().default_model,
+                Model().backend_model, *MACHO_BACKEND_MAP.values()}
+        assert not {name.split("/", 1)[1] for name in used} & RETIRED_MODELS
+        offered = set(list_model_names())
+        assert not offered & RETIRED_MODELS
+        assert {name.split("/", 1)[1] for name in used} <= offered
 
     def test_backend_model_passthrough(self):
         m = Model("gpt-4o")

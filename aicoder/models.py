@@ -63,6 +63,10 @@ _BUILTIN_MODELS: dict[str, dict[str, Any]] = {
                         "capabilities": {"supports_vision": True, "supports_tools": True}},
     "claude-3-sonnet": {"max_input_tokens": 200000, "max_output_tokens": 4096,
                          "capabilities": {"supports_vision": True, "supports_tools": True}},
+    "deepseek-flash": {"max_input_tokens": 131072, "max_output_tokens": 8192,
+                        "capabilities": {"supports_tools": True}},
+    "deepseek-v4-pro": {"max_input_tokens": 131072, "max_output_tokens": 8192,
+                         "capabilities": {"supports_tools": True}},
     "deepseek-chat": {"max_input_tokens": 131072, "max_output_tokens": 8192,
                        "capabilities": {"supports_tools": True}},
     "deepseek-coder": {"max_input_tokens": 131072, "max_output_tokens": 8192,
@@ -85,7 +89,10 @@ _BUILTIN_MODELS: dict[str, dict[str, Any]] = {
                         "capabilities": {"supports_tools": True}},
 }
 
-MACHO_BACKEND_MAP = {"machao-flash": "deepseek/deepseek-chat", "machao-pro": "deepseek/deepseek-reasoner"}
+MACHO_BACKEND_MAP = {"machao-flash": "deepseek/deepseek-flash", "machao-pro": "deepseek/deepseek-v4-pro"}
+#: No longer served by DeepSeek (since 2026-07-24). Still known, for whoever
+#: reaches them through another provider, but not offered in the model picker.
+RETIRED_MODELS = frozenset({"deepseek-chat", "deepseek-coder", "deepseek-reasoner"})
 DEFAULT_TOKEN_LIMITS = {"max_input_tokens": 131072, "max_output_tokens": 8192}
 CONTEXT_SAFETY_MARGIN = 4096
 
@@ -192,8 +199,8 @@ def _get_sorted_keys():
 
 
 def list_model_names() -> list[str]:
-    """Return all known model names in stable sorted order."""
-    return sorted(_load_models().keys())
+    """The model names to offer, in stable sorted order."""
+    return sorted(name for name in _load_models() if name not in RETIRED_MODELS)
 
 
 def _resolve_model_limits(model_name: str) -> dict[str, int]:

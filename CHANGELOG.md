@@ -815,6 +815,20 @@ layer enforces; the model is never its own permission administrator.
   counted at its own price
 - **Cancelling a run waited for the check at work**, minutes for `mvn test`. The
   check now ends at once, with every process it started, as shell commands do
+- **The default model was one DeepSeek retired** on 2026-07-24, so the first call
+  of a new install failed. The default and `machao-flash` are now
+  `deepseek/deepseek-flash`, `machao-pro` is `deepseek/deepseek-v4-pro`, and the
+  model picker no longer offers the retired names. Existing settings files are
+  not changed
+- **`ls` listed directories outside the workspace** without asking, in the
+  read-only modes too. It now runs by itself only on plain paths inside
+- **Only the command line could allow changes to existing tests.** A session has
+  `/allow-test-changes [on|off]`, and the task service `allow_test_changes` per
+  registered workspace
+- **`/model` started a new session in all but name.** The conversation, the git
+  repository (so no more auto-commits), approvals, budget and `--no-auto-commits`
+  were dropped, and plan or sniff mode silently became act. Only the model
+  changes now
 
 **What the first Linux run found** (CI on the pushed tree, 2026-12-24: 9
 failures, 2272 passed — none of it reachable from the Windows machine the

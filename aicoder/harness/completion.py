@@ -558,7 +558,7 @@ def evaluate_completion(view: RunView, policy: CompletionPolicy | None = None) -
         return _end(
             view, "unverified", "tests_changed",
             f"检查虽然通过，但运行改动了原有的测试，不能用来证明改动正确：{_names(view.altered_tests)}。"
-            "请人工复核；确实需要改测试的任务，启动时加 --allow-test-changes。",
+            "请人工复核；确实需要改测试的任务，启动时加 --allow-test-changes，或在会话里先输入 /allow-test-changes on。",
             ev, unmet=unmet_items(),
         )
     if scope_unknown:

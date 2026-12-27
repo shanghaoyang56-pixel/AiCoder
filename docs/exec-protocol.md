@@ -14,7 +14,7 @@ aicoder exec --json ... --resume-task RUN_ID   接续一个中断的任务（RUN
 
 - 工作区是 `--cwd`，默认当前目录。进程自己持有工作目录，不改别人的。
 - `exec` 的参数**从严解析**：不认识的选项、多出来的参数都是用法错误（退出码 2，标准输出为空）。别的子命令对不认识的参数从宽；`exec` 的调用方是程序，一个拼错的选项不能换来另一种输出。
-- 运行改动了**原有的**测试时，即使检查全部通过也以 `unverified / tests_changed` 结束（退出码 4，不自动提交）；只新增测试不受影响。任务本来就要改测试时，加 `--allow-test-changes`。接续任务沿用原来那次的设置。
+- 运行改动了**原有的**测试时，即使检查全部通过也以 `unverified / tests_changed` 结束（退出码 4，不自动提交）；只新增测试不受影响。任务本来就要改测试时，加 `--allow-test-changes`（TUI 和命令行会话里是 `/allow-test-changes on`，任务服务里是登记列表的 `allow_test_changes`）。接续任务沿用原来那次的设置。
 - 权限由命令行决定，不由 `~/.aicoder/approval_settings.json` 决定。那个文件只提供防护项（路径黑名单、命令白名单、危险命令拦截）。
 
 | `--approve` | 含义 |

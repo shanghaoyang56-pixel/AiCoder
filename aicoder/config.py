@@ -57,7 +57,7 @@ class Settings(BaseModel):
     """Root configuration schema for ~/.aicoder/settings.json."""
 
     env: EnvConfig = Field(default_factory=EnvConfig)
-    default_model: str = "deepseek/deepseek-chat"
+    default_model: str = "deepseek/deepseek-flash"
     default_edit_format: str = "whole"
     auto_commits: bool = True
     map_tokens: int = 1024
@@ -76,7 +76,7 @@ CONFIG_TEMPLATE = """\
     "OPENAI_API_KEY": "",
     "ANTHROPIC_API_KEY": ""
   },
-  "default_model": "deepseek/deepseek-chat",
+  "default_model": "deepseek/deepseek-flash",
   "default_edit_format": "whole",
   "auto_commits": true,
   "map_tokens": 1024,

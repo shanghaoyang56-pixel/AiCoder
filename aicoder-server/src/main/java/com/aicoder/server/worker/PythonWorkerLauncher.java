@@ -49,8 +49,8 @@ public class PythonWorkerLauncher implements WorkerLauncher {
         return python;
     }
 
-    @Override
-    public WorkerHandle launch(Workspace workspace, Task task, Path stopFile) throws IOException {
+    /** Worker 的命令行。 */
+    List<String> command(Workspace workspace, Task task, Path stopFile) {
         List<String> argv = new ArrayList<>(List.of(python.toString(), "-m", "aicoder", "exec", "--json"));
         argv.addAll(List.of("--cwd", workspace.path().toString()));
         argv.addAll(List.of("--approve", workspace.approve()));
@@ -61,8 +61,17 @@ public class PythonWorkerLauncher implements WorkerLauncher {
         for (String check : workspace.require()) {
             argv.addAll(List.of("--require", check));
         }
+        if (workspace.allowTestChanges()) {
+            argv.add("--allow-test-changes");
+        }
         workspace.budget().forEach((name, value) -> argv.addAll(List.of("--budget", name + "=" + value)));
         argv.add(task.getGoal());
+        return argv;
+    }
+
+    @Override
+    public WorkerHandle launch(Workspace workspace, Task task, Path stopFile) throws IOException {
+        List<String> argv = command(workspace, task, stopFile);
 
         ProcessBuilder builder = new ProcessBuilder(argv).directory(workspace.path().toFile());
         Map<String, String> environment = builder.environment();

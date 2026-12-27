@@ -13,9 +13,10 @@ import java.util.Map;
  * @param script  脚本模型的脚本文件；没有就调用真实模型（需要密钥）
  * @param approve {@code --approve} 的档位：ask / edit / yolo
  * @param require 任务必须通过的检查（{@code --require}）
+ * @param allowTestChanges 任务可以改动原有的测试（{@code --allow-test-changes}）
  * @param budget  预算（{@code --budget NAME=VALUE}）
  * @param env     额外传给 Worker 的环境变量
  */
 public record Workspace(String name, Path path, Path script, String approve, List<String> require,
-                        Map<String, String> budget, Map<String, String> env) {
+                        boolean allowTestChanges, Map<String, String> budget, Map<String, String> env) {
 }

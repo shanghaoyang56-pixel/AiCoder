@@ -490,22 +490,7 @@ def main(argv=None):
             while True:
                 result = coder.run()
                 if isinstance(result, SwitchCoder):
-                    kwargs = result.kwargs
-                    kwargs["io"] = io
-                    kwargs.setdefault("fnames", list(coder.abs_fnames))
-                    coder = Coder.create(**kwargs)
-                    # 重新关联 Git
-                    if not args.no_git:
-                        try:
-                            from .repo import GitRepo
-                            repo = GitRepo(
-                                io,
-                                fnames=list(coder.abs_fnames) if coder.abs_fnames else None,
-                            )
-                            coder.repo = repo
-                            coder.root = repo.root
-                        except (FileNotFoundError, ImportError):
-                            pass
+                    coder.switch_model(**result.kwargs)
                     continue
                 break
     except KeyboardInterrupt:

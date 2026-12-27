@@ -6,7 +6,7 @@ list is deliberately tiny (v1 conservative — safety beats coverage):
 
   git status / git diff / git log   (+ flags known to only read; not --output)
   pwd
-  ls / dir                          (+ flags/args)
+  ls / dir                          (+ flags; paths inside the workspace)
   cat <exactly one file inside the workspace>   (root required)
   python / python3 / node --version
   mkdir / touch <unprotected paths inside the workspace>
@@ -169,6 +169,10 @@ _ACT_ROUTINE_COMMANDS: dict[str, frozenset[str]] = {
     "mkdir": frozenset({"-p", "-v", "-pv", "-vp", "--parents", "--verbose"}),
     "touch": frozenset({"-a", "-c", "-m", "--no-create"}),
 }
+# A flag of ls / dir, holding nothing a shell expands. Not the ones that follow
+# symlinks (``-L``, ``--dereference``): with ``-R`` those lead out of the tree.
+_LIST_FLAG = re.compile(r"-[A-KM-Za-z0-9]+|--(?!de)[a-z][a-z-]*(=[\w.:+-]*)?|--")
+_DIR_SWITCH = re.compile(r"/[\w:-]+")  # cmd: ``dir /b /o-n``
 # A path every shell leaves as it is written: no ``~``, ``$X``, ``%X%``, glob,
 # brace, quote or escape — and none of the characters cmd splits arguments at
 # (``,`` ``=``).  Only then is the path that was checked the path that is used.
@@ -259,10 +263,21 @@ def assess_argv(argv: list[str], root: str | None = None, cwd: str | None = None
             level=RiskLevel.SAFE, reasons=["pwd"], requires_approval=False,
         )
 
-    # 5) ls / dir — listing with args (operators already excluded).
+    # 5) ls / dir — of directories inside the workspace; without a path, of
+    #    the one the shell is in.
     if head in ("ls", "dir"):
+        switches = head == "dir" and sys.platform == "win32"
+        paths = [
+            t for t in tokens[1:]
+            if not _LIST_FLAG.fullmatch(t) and not (switches and _DIR_SWITCH.fullmatch(t))
+        ]
+        if all(_is_workspace_path(p, root or os.getcwd(), cwd) for p in paths or ["."]):
+            return CommandAssessment(
+                level=RiskLevel.SAFE, reasons=["directory listing"], requires_approval=False,
+            )
         return CommandAssessment(
-            level=RiskLevel.SAFE, reasons=["directory listing"], requires_approval=False,
+            level=RiskLevel.MEDIUM,
+            reasons=[f"{head} target is not a plain path inside the workspace"],
         )
 
     # 6) git status / diff / log, when every argument is known to only read.

@@ -80,6 +80,7 @@ export function InputBox({ disabled = false }: InputBoxProps) {
               "  /sessions - Resume a previous session",
               "  /compact - Compact conversation context",
               "  /yolo    - Toggle auto-approve mode",
+              "  /allow-test-changes [on|off] - Let runs alter existing tests and still succeed",
               "",
               "  /help    - Show this help",
               "  /exit    - Exit application",

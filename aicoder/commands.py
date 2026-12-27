@@ -18,7 +18,7 @@ if TYPE_CHECKING:
 
 
 class SwitchCoder(Exception):
-    """抛出此异常来切换 Coder（模型/编辑格式变更）"""
+    """抛出此异常来切换模型/编辑格式；由主循环交给 ``Coder.switch_model``"""
     def __init__(self, **kwargs: Any) -> None:
         self.kwargs: dict[str, Any] = kwargs
 
@@ -516,6 +516,20 @@ class Commands:
         self.coder._approval.settings.yolo = not current
         state = "ON" if self.coder._approval.settings.yolo else "OFF"
         self.io.tool_output(f"YOLO mode: {state}")
+
+    def cmd_allow_test_changes(self, args: str) -> None:
+        """允许或禁止之后的运行改动原有测试（只在本次会话有效）。用法: /allow-test-changes [on|off]"""
+        word = args.strip().lower()
+        if word not in ("", "on", "off"):
+            self.io.tool_error("Usage: /allow-test-changes [on|off]")
+            return
+        allowed = word == "on" if word else getattr(self.coder, "allow_test_changes", False) is not True
+        self.coder.allow_test_changes = allowed
+        self.io.tool_output(
+            "Changes to existing tests: ALLOWED — the next runs may alter them and still succeed, until /allow-test-changes off"
+            if allowed else
+            "Changes to existing tests: NOT ALLOWED — a run that alters them ends unverified"
+        )
 
     def cmd_sniff(self, args: str) -> None:
         """嗅探模式（只读调查，识别构石痕迹，追踪异味来源）"""

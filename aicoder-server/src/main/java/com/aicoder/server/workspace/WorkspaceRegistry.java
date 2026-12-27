@@ -84,6 +84,11 @@ public class WorkspaceRegistry {
         for (JsonNode check : entry.path("require")) {
             require.add(check.asText());
         }
+        JsonNode allowTestChanges = entry.path("allow_test_changes");
+        if (!allowTestChanges.isMissingNode() && !allowTestChanges.isBoolean()) {
+            problems.add("workspace " + label + ": allow_test_changes must be true or false (got " + allowTestChanges + ")");
+            ok = false;
+        }
         Map<String, String> budget = new LinkedHashMap<>();
         for (Iterator<String> names = entry.path("budget").fieldNames(); names.hasNext(); ) {
             String key = names.next();
@@ -95,8 +100,8 @@ public class WorkspaceRegistry {
         }
         Map<String, String> env = new LinkedHashMap<>();
         entry.path("env").fields().forEachRemaining(field -> env.put(field.getKey(), field.getValue().asText()));
-        return ok ? new Workspace(name, path, script, approve, List.copyOf(require), Map.copyOf(budget), Map.copyOf(env))
-                : null;
+        return ok ? new Workspace(name, path, script, approve, List.copyOf(require), allowTestChanges.asBoolean(false),
+                Map.copyOf(budget), Map.copyOf(env)) : null;
     }
 
     /** 登记文件里的相对路径按文件所在目录解释。 */

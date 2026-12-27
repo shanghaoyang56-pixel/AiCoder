@@ -52,6 +52,7 @@ export const KNOWN_COMMANDS: CommandItem[] = [
   { name: "/sessions", description: "Resume a previous session" },
   { name: "/compact", description: "Compact conversation context" },
   { name: "/yolo", description: "Toggle auto-approve mode" },
+  { name: "/allow-test-changes", description: "Toggle: runs may alter existing tests" },
   { name: "/help", description: "Show available commands" },
   { name: "/exit", description: "Exit application" },
   { name: "/quit", description: "Exit application (alias)" },
