@@ -18,24 +18,9 @@ if TYPE_CHECKING:
 
 
 class SwitchCoder(Exception):
-    """抛出此异常来切换 Coder（模型/编辑格式变更）"""
+    """抛出此异常来切换模型/编辑格式；由主循环交给 ``Coder.switch_model``"""
     def __init__(self, **kwargs: Any) -> None:
         self.kwargs: dict[str, Any] = kwargs
-
-
-#: What the user set for the session, on the coder: another model keeps it.
-_SESSION_SETTINGS = ("_approval", "run_budget", "allow_test_changes")
-
-
-def switch_coder(old: Coder, kwargs: dict[str, Any]) -> Coder:
-    """The coder a :class:`SwitchCoder` asks for, with *old*'s session settings."""
-    from .coders.base_coder import Coder
-
-    new = Coder.create(**kwargs)
-    for name in _SESSION_SETTINGS:
-        if hasattr(old, name):
-            setattr(new, name, getattr(old, name))
-    return new
 
 
 class Commands:

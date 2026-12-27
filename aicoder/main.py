@@ -481,7 +481,7 @@ def main(argv=None):
         return 0
 
     # 【CLI】启动纯 CLI 主循环
-    from .commands import SwitchCoder, switch_coder
+    from .commands import SwitchCoder
 
     try:
         if args.message:
@@ -490,22 +490,7 @@ def main(argv=None):
             while True:
                 result = coder.run()
                 if isinstance(result, SwitchCoder):
-                    kwargs = result.kwargs
-                    kwargs["io"] = io
-                    kwargs.setdefault("fnames", list(coder.abs_fnames))
-                    coder = switch_coder(coder, kwargs)
-                    # 重新关联 Git
-                    if not args.no_git:
-                        try:
-                            from .repo import GitRepo
-                            repo = GitRepo(
-                                io,
-                                fnames=list(coder.abs_fnames) if coder.abs_fnames else None,
-                            )
-                            coder.repo = repo
-                            coder.root = repo.root
-                        except (FileNotFoundError, ImportError):
-                            pass
+                    coder.switch_model(**result.kwargs)
                     continue
                 break
     except KeyboardInterrupt:

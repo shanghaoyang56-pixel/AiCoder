@@ -27,17 +27,58 @@ def test_allow_test_changes_is_switched_by_the_user(cmds):
     assert "/allow-test-changes" in cmds.get_commands()
 
 
-def test_another_model_keeps_what_the_user_set_for_the_session(monkeypatch):
+def test_another_model_goes_on_with_the_same_session(tmp_path, monkeypatch):
     from types import SimpleNamespace
 
     from aicoder.coders.base_coder import Coder
-    from aicoder.commands import switch_coder
+    from aicoder.models import Model
 
-    monkeypatch.setattr(Coder, "create", lambda **kwargs: SimpleNamespace(_approval=None, made_with=kwargs))
-    old = SimpleNamespace(_approval="approval", run_budget="budget", allow_test_changes=True)
-    new = switch_coder(old, {"main_model": "m"})
-    assert (new._approval, new.run_budget, new.allow_test_changes) == ("approval", "budget", True)
-    assert new.made_with == {"main_model": "m"}
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "sub").mkdir()
+    (tmp_path / "sub" / "a.py").write_text("x = 1\n")
+    coder = Coder.create(main_model=Model("gpt-4o"), io=MagicMock(), fnames=["sub/a.py"], stream=False, auto_commits=False)
+    coder.repo, coder.root = SimpleNamespace(name="repo"), str(tmp_path)
+    coder.session_id, coder.done_messages = "s1", [{"role": "user", "content": "hi"}]
+    coder._approval, coder.run_budget, coder.allow_test_changes = "approval", "budget", True
+    coder.commands.run("/plan")
+    coder.summarizer = coder._cached_system_key = "of the old model"
+    kept = ("repo", "root", "session_id", "done_messages", "_approval", "run_budget", "allow_test_changes",
+            "abs_fnames", "touched", "auto_commits", "tool_exec_state", "stream")
+    before = {name: getattr(coder, name) for name in kept}
+
+    with pytest.raises(SwitchCoder) as switch:
+        coder.commands.run("/model deepseek/deepseek-flash")
+    coder.switch_model(**switch.value.kwargs)
+
+    assert coder.main_model.name == "deepseek/deepseek-flash"
+    assert {name: getattr(coder, name) for name in kept} == before
+    assert coder.tool_exec_state.mode == "plan"  # read-only stays read-only
+    assert coder.summarizer is None and coder._cached_system_key is None
+
+
+def test_the_model_can_be_switched_from_the_tui(tmp_path, monkeypatch):
+    """The whole loop: /plan, then a switch, and what the TUI is told after it."""
+    import io as stdio
+    import json
+
+    from aicoder.coders.base_coder import Coder
+    from aicoder.models import Model
+    from aicoder.rpc_io import JsonRpcIO
+
+    monkeypatch.chdir(tmp_path)
+    lines = [{"method": "input/submit", "params": {"text": "/plan"}},
+             {"method": "model/switch", "params": {"model": "deepseek/deepseek-flash"}},
+             {"method": "input/submit", "params": {"text": "/quit"}}]
+    out = stdio.StringIO()
+    out.close = lambda: None
+    rpc = JsonRpcIO(reader=stdio.StringIO("".join(json.dumps(m) + "\n" for m in lines)), writer=out)
+    coder = Coder.create(main_model=Model("gpt-4o"), io=rpc)
+    coder.session_id = "s1"
+    rpc.serve(coder)
+    sent = [json.loads(line) for line in out.getvalue().splitlines()]
+    assert not [m for m in sent if m["method"] == "error"]
+    status = [m["params"] for m in sent if m["method"] == "status/update"][-1]
+    assert (status["model"], status["mode"], status["session_id"]) == ("deepseek/deepseek-flash", "plan", "s1")
 
 
 class TestParseQuotedFilenames:

@@ -825,7 +825,10 @@ layer enforces; the model is never its own permission administrator.
 - **Only the command line could allow changes to existing tests.** A session has
   `/allow-test-changes [on|off]`, and the task service `allow_test_changes` per
   registered workspace
-- **`/model` dropped the session's approval settings and budget**; they are kept
+- **`/model` started a new session in all but name.** The conversation, the git
+  repository (so no more auto-commits), approvals, budget and `--no-auto-commits`
+  were dropped, and plan or sniff mode silently became act. Only the model
+  changes now
 
 **What the first Linux run found** (CI on the pushed tree, 2026-12-24: 9
 failures, 2272 passed — none of it reachable from the Windows machine the

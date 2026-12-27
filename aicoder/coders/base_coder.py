@@ -23,7 +23,8 @@ class Coder:
         if not fnames: fnames = []
         if io is None: io = InputOutput()
         self.io = io; self.main_model = main_model
-        self.verbose = verbose; self.stream = stream and main_model.streaming
+        self.verbose = verbose; self._stream_wanted = stream
+        self.stream = stream and main_model.streaming
         self.auto_commits = auto_commits; self.map_tokens = map_tokens
         self.edit_format = edit_format or "whole"
         self._apply_edit_format_prompts()
@@ -212,6 +213,21 @@ class Coder:
         if not main_model: main_model = Model(DEFAULT_MODEL_NAME)
         if edit_format is None: edit_format = main_model.edit_format or "whole"
         return cls(main_model, io, edit_format=edit_format, **kwargs)
+
+    def switch_model(self, main_model: Model, edit_format: str | None = None) -> None:
+        """Go on with another model: the same session in everything else.
+
+        In place, not a new Coder: the conversation, the repository, the mode
+        (plan must not turn into act), approvals and budget all live here, and
+        a copy keeps only what somebody remembered to list.
+        """
+        self.main_model = main_model
+        self.stream = self._stream_wanted and main_model.streaming
+        self.edit_format = edit_format or main_model.edit_format or "whole"
+        self._apply_edit_format_prompts()
+        self.summarizer = None  # made for the old model; the next turn makes its own
+        self._cached_system_messages = self._cached_system_key = None
+        self._update_tool_model_info()
 
     def abs_root_path(self, path: str) -> str:
         if path in self.abs_root_path_cache: return self.abs_root_path_cache[path]

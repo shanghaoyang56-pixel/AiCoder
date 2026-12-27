@@ -469,7 +469,7 @@ class JsonRpcIO(InputOutput):
         self._notify("ready", self._build_status(coder))
 
         try:
-            from .commands import SwitchCoder, switch_coder
+            from .commands import SwitchCoder
 
             while self._running:
                 try:
@@ -511,10 +511,7 @@ class JsonRpcIO(InputOutput):
                             finally:
                                 self._notify("stream/finalize", {"text": ""})
                             if isinstance(cmd_result, SwitchCoder):
-                                kwargs = cmd_result.kwargs
-                                kwargs["io"] = self
-                                kwargs.setdefault("fnames", list(coder.abs_fnames))
-                                coder = switch_coder(coder, kwargs)
+                                coder.switch_model(**cmd_result.kwargs)
                                 self._current_model_name = coder.main_model.name if coder.main_model else "unknown"
                             self._notify("status/update", self._build_status(coder))
                             continue
@@ -524,10 +521,7 @@ class JsonRpcIO(InputOutput):
                     self._notify("status/update", self._build_status(coder, thinking_phase))
                     result = coder.run(with_message=user_input)
                     if isinstance(result, SwitchCoder):
-                        kwargs = result.kwargs
-                        kwargs["io"] = self
-                        kwargs.setdefault("fnames", list(coder.abs_fnames))
-                        coder = switch_coder(coder, kwargs)
+                        coder.switch_model(**result.kwargs)
                         self._current_model_name = coder.main_model.name if coder.main_model else "unknown"
                     self._notify("status/update", self._build_status(coder, "idle"))
 
