@@ -32,9 +32,10 @@ import subprocess
 import sys
 import tempfile
 import time
+from collections.abc import Callable
 from pathlib import Path
 
-from ..process_tree import run_tree
+from ..process_tree import CommandCancelled, run_tree
 from . import report
 from .types import VerificationResult, VerificationRound, VerificationTask
 
@@ -47,6 +48,7 @@ def run_verification_tasks(
     tasks: list[VerificationTask],
     root: str = ".",
     changed_files: list[str] | None = None,
+    should_stop: Callable[[], bool] | None = None,
 ) -> VerificationRound:
     """Execute verification tasks sequentially and return aggregated results.
 
@@ -55,13 +57,17 @@ def run_verification_tasks(
         root: The workspace root — a task's ``cwd`` wins for execution, and
             the check's artifacts (report, log) are kept under ``root``.
         changed_files: Files that triggered verification (legacy templating).
+        should_stop: Asked while a check runs; True ends it with everything
+            it started and raises ``CommandCancelled``.
 
     Returns:
         VerificationRound with one VerificationResult per task.
     """
     results: list[VerificationResult] = []
     for task in tasks:
-        results.append(_run_single_task(task, root, changed_files))
+        if should_stop is not None and should_stop():
+            raise CommandCancelled("cancelled by the user")
+        results.append(_run_single_task(task, root, changed_files, should_stop))
     return VerificationRound(results=results)
 
 
@@ -69,6 +75,7 @@ def _run_single_task(
     task: VerificationTask,
     root: str,
     changed_files: list[str] | None,
+    should_stop: Callable[[], bool] | None = None,
 ) -> VerificationResult:
     """Run a single verification task as a subprocess (no shell)."""
     argv = list(task.argv) or _legacy_argv(task, root, changed_files)
@@ -101,6 +108,7 @@ def _run_single_task(
             encoding="utf-8",
             errors="replace",
             timeout=task.timeout_ms / 1000,
+            should_stop=should_stop,
             cwd=cwd,
             env=_child_env(),
             stdin=subprocess.DEVNULL,

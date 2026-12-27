@@ -25,6 +25,8 @@ import json
 import os
 import subprocess
 import sys
+import threading
+import time
 from pathlib import Path
 from unittest.mock import patch
 
@@ -323,6 +325,32 @@ class TestStopFile:
         assert not [call for call in stream.of("tool_call") if "b.txt" in json.dumps(call)]
         assert "stop requested" in proc.stderr
         assert stop.read_text(encoding="utf-8") == "stop"  # the request stays; the caller removes it
+
+    @pytest.mark.parametrize("slow_from", ["before the edit", "after the edit"])
+    def test_a_check_at_work_ends_with_the_run(self, tmp_path, slow_from):
+        """The baseline run of the tests, and the one after the change."""
+        root = workspace(tmp_path, "check")
+        (root / "test_divider.py").write_text(
+            "import pathlib, time\nimport divider\n\n\ndef test_slow():\n"
+            "    changed = pathlib.Path('divider.py').read_text() != " + repr(DIVIDER_BROKEN) + "\n"
+            f"    if changed is {slow_from == 'after the edit'}:\n"
+            "        pathlib.Path('up').touch()\n        time.sleep(60)\n", encoding="utf-8")
+        stop = tmp_path / "t.stop"
+
+        def ask():
+            deadline = time.monotonic() + 40
+            while not (root / "up").exists() and time.monotonic() < deadline:
+                time.sleep(0.05)
+            stop.write_text("stop")
+
+        asking = threading.Thread(target=ask, daemon=True)
+        asking.start()
+        started = time.monotonic()
+        proc = exec_run(root, "--approve", "edit", "--require", "test_subset", "--stop-file", str(stop), script=FIX)
+        stream = assert_contract(proc, "cancelled", 6)
+        assert (root / "up").exists() and time.monotonic() - started < 50
+        assert stream.terminal["payload"]["finish_reason"] == "user_cancelled"
+        assert (divider(root) == DIVIDER_BROKEN) is (slow_from == "before the edit")
 
     def test_a_file_that_is_already_there_cancels_before_any_tool_runs(self, tmp_path):
         root = workspace(tmp_path, "early")
