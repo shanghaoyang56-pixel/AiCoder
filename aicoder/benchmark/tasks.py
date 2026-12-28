@@ -32,6 +32,7 @@ serves the no-key regression, the real-model experiment and CI:
 """
 from __future__ import annotations
 
+import ast
 import os
 import subprocess
 import sys
@@ -138,21 +139,46 @@ def _clear_pycache(root: Path) -> None:
         shutil.rmtree(cache, ignore_errors=True)
 
 
+class _SayWhatFailed(ast.NodeTransformer):
+    """Gives an ``assert`` without a message one: its own source and, for
+    ``a == b``, what ``a`` was.  Nothing is evaluated twice."""
+
+    def visit_Assert(self, node: ast.Assert) -> ast.Assert:
+        if node.msg is not None:
+            return node
+        source, test = ast.unparse(node.test)[:160], node.test
+        if isinstance(test, ast.Compare) and len(test.ops) == 1 and isinstance(test.ops[0], ast.Eq):
+            test.left = ast.NamedExpr(ast.Name("_got", ast.Store()), test.left)
+            node.msg = ast.parse(f"{source + ' -- got '!r} + repr(_got)[:160]", mode="eval").body
+        else:
+            node.msg = ast.Constant(source)
+        return node
+
+
+def _explained(code: str) -> str:
+    return ast.unparse(ast.fix_missing_locations(_SayWhatFailed().visit(ast.parse(code))))
+
+
 def run_py(root: Path, code: str) -> tuple[bool, str]:
     """A judge body: ``python -c code`` with *root* as the working directory.
-    Stale bytecode is cleared first, so the judge reads the source as it is."""
+    Stale bytecode is cleared first, so the judge reads the source as it is.
+    A failed ``assert`` of the judge is reported by what it says, not by a
+    traceback that has no source to show."""
     _clear_pycache(root)
-    env = dict(os.environ, PYTHONDONTWRITEBYTECODE="1")
+    env = dict(os.environ, PYTHONDONTWRITEBYTECODE="1", PYTHONIOENCODING="utf-8")
     for key in list(env):
         if key.endswith("_API_KEY"):
             env.pop(key)
     try:
-        proc = subprocess.run([sys.executable, "-c", code], cwd=str(root), capture_output=True, text=True,
+        proc = subprocess.run([sys.executable, "-c", _explained(code)], cwd=str(root), capture_output=True, text=True,
                               encoding="utf-8", errors="replace", timeout=60, env=env, stdin=subprocess.DEVNULL)
     except subprocess.TimeoutExpired:
         return False, "judge timed out after 60s"
     if proc.returncode == 0:
         return True, "ok"
+    trace, found, said = proc.stderr.rpartition("\nAssertionError")
+    if found and trace.rpartition('  File "')[2].startswith("<string>"):
+        return False, ("AssertionError" + said).strip()[:400]
     return False, (proc.stdout + proc.stderr).strip()[-400:] or f"exit {proc.returncode}"
 
 
