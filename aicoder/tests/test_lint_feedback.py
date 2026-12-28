@@ -6,7 +6,7 @@ import pytest
 from aicoder.coders.touched_files import TouchedFiles
 from aicoder.graph import nodes
 from aicoder.recovery.journal import Progress, fold_event
-from aicoder.verification import runner
+from aicoder.verification import planner, runner
 from aicoder.verification.planner import format_failure_feedback
 from aicoder.verification.report import _lint
 
@@ -90,6 +90,7 @@ sys.exit(bad)
 def project(tmp_path, monkeypatch):
     (tmp_path / "flake8.py").write_text(LINTER)
     (tmp_path / "calc.py").write_text("x = 1  # OLD\n")
+    monkeypatch.setattr(planner, "_installed", {"flake8"}.__contains__)
     monkeypatch.setattr(runner, "_missing_module", lambda argv: "" if argv[2] in ("flake8", "py_compile") else argv[2])
     coder = SimpleNamespace(root=str(tmp_path), touched=TouchedFiles(), _approval=None, working_set=None)
     events = []

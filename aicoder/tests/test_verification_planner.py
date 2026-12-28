@@ -1,4 +1,9 @@
 """Tests for verification.planner — deriving tasks from changed files."""
+import subprocess
+
+import pytest
+
+from aicoder.verification import planner
 from aicoder.verification.planner import (
     format_failure_feedback,
     plan_verification_tasks,
@@ -35,7 +40,30 @@ class TestLinterSelection:
         lint = by_id(tasks)["lint"]
         assert "ruff check" in lint.command
 
-    def test_flake8_fallback_without_config(self, tmp_path):
+    @pytest.mark.parametrize("installed, tool", [
+        ({"flake8", "ruff"}, "flake8"), ({"flake8"}, "flake8"), ({"ruff"}, "ruff"), (set(), "flake8"),
+    ])
+    def test_without_config_the_linter_that_is_installed(self, tmp_path, monkeypatch, installed, tool):
+        monkeypatch.setattr(planner, "_installed", installed.__contains__)
+
+        def argv():
+            return by_id(plan_verification_tasks(["mod.py"], root=str(tmp_path), mode="act"))["lint"].argv
+
+        assert argv()[2] == tool
+        assert ("--select" in argv()) == (tool == "ruff")  # errors only: the project did not choose ruff
+        (tmp_path / "ruff.toml").write_text("")
+        assert argv()[2] == "ruff" and "--select" not in argv()  # its own rules
+
+    @pytest.mark.skipif(not planner._installed("ruff"), reason="needs ruff")
+    def test_ruff_finds_errors_not_style(self, tmp_path, monkeypatch):
+        monkeypatch.setattr(planner, "_installed", {"ruff"}.__contains__)
+        (tmp_path / "mod.py").write_text("import sys\nimport os\nprint(os.name, missing)\n")
+        argv = by_id(plan_verification_tasks(["mod.py"], root=str(tmp_path), mode="act"))["lint"].argv
+        ran = subprocess.run(argv, cwd=tmp_path, capture_output=True, text=True)
+        assert ran.returncode == 1 and "F401" in ran.stdout and "F821" in ran.stdout and "I001" not in ran.stdout
+
+    def test_flake8_fallback_without_config(self, tmp_path, monkeypatch):
+        monkeypatch.setattr(planner, "_installed", {"flake8"}.__contains__)
         (tmp_path / "pyproject.toml").write_text(
             "[project]\nname = 'x'\n", encoding="utf-8"
         )
@@ -52,7 +80,7 @@ class TestLinterSelection:
         )
         tasks = plan_verification_tasks(["mod.py"], root=str(tmp_path), mode="act")
         assert "type_check" in task_ids(tasks)
-        assert "ruff" not in by_id(tasks)["lint"].command  # no [tool.ruff] section
+        assert not planner._project_configures_ruff(str(tmp_path))  # no [tool.ruff] section
 
 
 class TestRelevantTests:

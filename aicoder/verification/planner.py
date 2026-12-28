@@ -5,8 +5,9 @@ project-appropriate checks, detecting the project's configured tooling:
 
 - syntax:   ``py_compile`` on the changed Python files, with the interpreter
              running AiCoder
-- lint:     ``ruff`` when ``[tool.ruff]`` is configured in pyproject.toml,
-             else ``flake8``
+- lint:     ``ruff`` when the project configures it (``[tool.ruff]`` or
+             ``ruff.toml``), else ``flake8``; a project that configures
+             neither gets the one that is installed
 - typecheck: ``mypy`` only when the project configures it (``[tool.mypy]`` or
              ``mypy.ini``); TypeScript / JavaScript files get the project's
              own ``tsc --noEmit`` when a ``tsconfig.json`` exists
@@ -36,6 +37,7 @@ follow every write, a test suite (``strict``) runs once before the run ends
 from __future__ import annotations
 
 import hashlib
+import importlib.util
 import os
 import re
 import shutil
@@ -298,15 +300,18 @@ def _lint_task(
     py_files: list[str], files: dict[str, str], required: bool, common: dict,
 ) -> VerificationTask:
     if _project_configures_ruff(common["cwd"]):
-        tool, module = "ruff", "ruff"
+        tool, extra = "ruff", []
+    elif not _installed("flake8") and _installed("ruff"):
+        # Nobody chose ruff here: errors only. Its default rules differ from
+        # version to version and include style.
+        tool, extra = "ruff", ["--select", "E4,E7,E9,F"]
     else:
-        tool, module = "flake8", "flake8"
-    extra = [] if tool == "ruff" else ["--max-line-length=120"]
+        tool, extra = "flake8", ["--max-line-length=120"]
     return VerificationTask(
         task_id="lint",
         name=f"Lint ({tool})",
         command=f"python -m {tool} check {{files}}",
-        argv=[_python(), "-m", module, *(["check"] if tool == "ruff" else []), *py_files, *extra],
+        argv=[_python(), "-m", tool, *(["check"] if tool == "ruff" else []), *py_files, *extra],
         required=required,
         timeout_ms=60_000,
         level="standard",
@@ -317,7 +322,13 @@ def _lint_task(
 
 
 def _project_configures_ruff(root: str) -> bool:
-    return _pyproject_has_section(root, "tool.ruff")
+    return _pyproject_has_section(root, "tool.ruff") or any(
+        (Path(root) / name).is_file() for name in ("ruff.toml", ".ruff.toml"))
+
+
+def _installed(module: str) -> bool:
+    """Whether the interpreter the linters run with has *module*."""
+    return importlib.util.find_spec(module) is not None
 
 
 def _project_configures_mypy(root: str) -> bool:
