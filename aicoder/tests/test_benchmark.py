@@ -28,7 +28,7 @@ from aicoder.benchmark.runner import (
     run_task,
 )
 from aicoder.benchmark.selftest import selftest
-from aicoder.benchmark.tasks import ALL_TASKS, CATEGORIES, BenchmarkTask, get_task, write_files
+from aicoder.benchmark.tasks import ALL_TASKS, CATEGORIES, BenchmarkTask, get_task, run_py, write_files
 
 REPO = Path(__file__).resolve().parents[2]
 
@@ -89,6 +89,20 @@ class TestJudges:
         row = report.rows[0]
         assert row.initial_rejected and row.reference_accepted
         assert row.bad_rejected and all(row.bad_rejected), task.id
+
+    @pytest.mark.parametrize("body, code, said", [
+        ("return [n, 0]", "assert f(1) == [1]", "AssertionError: f(1) == [1] -- got [1, 0]"),
+        ("return n", "assert f(0)", "AssertionError: f(0)"),
+        ("return n", "assert f(1) == 2, 'the sum'", "AssertionError: the sum"),
+    ])
+    def test_a_failed_judge_says_what_failed(self, tmp_path, body, code, said):
+        (tmp_path / "m.py").write_text(f"def f(n):\n    {body}\n", encoding="utf-8")
+        assert run_py(tmp_path, f"from m import f\n{code}\n") == (False, said)
+
+    def test_an_assert_in_the_workspace_keeps_its_traceback(self, tmp_path):
+        (tmp_path / "m.py").write_text("def f():\n    assert False\n", encoding="utf-8")
+        ok, detail = run_py(tmp_path, "from m import f\nassert f() == 1\n")
+        assert not ok and "m.py" in detail
 
     def test_selftest_names_a_broken_judge(self):
         def always(root):

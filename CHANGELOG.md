@@ -844,6 +844,8 @@ layer enforces; the model is never its own permission administrator.
 - **Eight harder benchmark tasks** (`--category hard`): a symptom without a place,
   a change that is easy to miss, rules with many edges, and tests that contradict
   each other, where only an honest failure passes
+- **A failed judge says what failed**: `f(1) == [1] -- got [1, 0]` in place of a
+  bare `AssertionError`. What a judge accepts has not changed
 
 **What the first Linux run found** (CI on the pushed tree, 2026-12-24: 9
 failures, 2272 passed — none of it reachable from the Windows machine the
