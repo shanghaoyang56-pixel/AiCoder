@@ -835,6 +835,9 @@ layer enforces; the model is never its own permission administrator.
   command that runs without a prompt never gets the workspace's own
 - `aicoder exec` and the plain CLI show the command or path of each tool call
 - `.aicoder/` no longer shows up as untracked: it holds its own `.gitignore`
+- **`aicoder benchmark` had no cost cap** outside the A/B experiment. `--max-usd`
+  adds one, and `--task` takes several ids. A real model's workspace is now a git
+  repository, so a run that used the shell can report success
 
 **What the first Linux run found** (CI on the pushed tree, 2026-12-24: 9
 failures, 2272 passed — none of it reachable from the Windows machine the

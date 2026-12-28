@@ -366,6 +366,34 @@ class TestRunnerIsolation:
             assert not result.success and not result.reported_success, task_id
             assert result.status in ("failed", "unverified"), (task_id, result.status, result.finish_reason)
 
+    def test_the_cost_cap_stops_the_next_task(self, monkeypatch):
+        from aicoder.benchmark import runner
+
+        def batch(costs, cap):
+            left = iter(costs)
+            monkeypatch.setattr(runner, "run_task", lambda task, *_a, **_k: runner.TaskResult(
+                task_id=task.id, attempts=1, cost_usd=next(left)))
+            ids = "fix_strip,fix_fstring,fix_max_min,fix_dict_get"
+            return run_benchmark(ids, "m", max_usd=cap, jobs=4, log=None).results
+
+        done = batch([0.02, 0.05, 0.01, 0.01], 0.10)
+        assert [r.attempts for r in done] == [1, 1, 0, 0]  # 0.07 spent, the next may cost 0.05
+        assert "cost cap" in done[2].error and done[3].failure_class() == "not_run"
+        unknown = batch([None, 0.01, 0.01, 0.01], 1.0)
+        assert [r.attempts for r in unknown] == [1, 0, 0, 0] and "unknown" in unknown[1].error
+
+    def test_a_real_models_workspace_is_a_git_repository(self, tmp_path, monkeypatch):
+        from aicoder.benchmark import runner
+
+        monkeypatch.setattr("aicoder.main._check_api_key", lambda *_a: True)
+        monkeypatch.setattr(runner, "launch", lambda *_a, **_k: runner.Outcome(None, 1, "", "not started"))
+        for task in ALL_TASKS:
+            if not task.interrupt:
+                run_task(task, "m", workdir=tmp_path / task.id)
+                assert (tmp_path / task.id / ".git").is_dir(), task.id
+                write_files(tmp_path / task.id, task.solved)
+                assert task.validate(tmp_path / task.id)[0], task.id  # the judge does not mind it
+
     def test_a_process_that_overruns_is_an_environment_error(self):
         result = run_task(get_task("fix_import_error"), scripted=True, timeout=0.3)
         assert result.attempts == 1 and not result.success

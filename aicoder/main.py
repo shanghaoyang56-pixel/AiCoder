@@ -59,7 +59,7 @@ def get_parser():
     # benchmark 子命令 — Coding Benchmark。真实模型需要 API Key；
     # --script / --selftest 不需要（W6 / H17：无密钥回归）。
     bench_parser = subparsers.add_parser("benchmark", help="运行 Coding Benchmark（真实模型需 API Key；--script / --selftest 不需要）")
-    bench_parser.add_argument("--task", default=None, help="只运行指定 ID 的任务")
+    bench_parser.add_argument("--task", default=None, help="只运行指定 ID 的任务（多个用逗号分隔）")
     bench_parser.add_argument("--json", default=None, help="将报告写入指定 JSON 文件")
     bench_parser.add_argument("--list", action="store_true", help="列出可用任务")
     bench_parser.add_argument("--model", "-m", default=None, help="真实模型名称（默认：settings.json 的 default_model）")
@@ -71,6 +71,8 @@ def get_parser():
                               help="退出码按期望判定：pass 全部通过为 0；fail 全部不通过且没有一次自报成功为 0")
     bench_parser.add_argument("--jobs", type=int, default=1, metavar="N", help="同时运行的任务数（每个任务一个进程、一个目录）")
     bench_parser.add_argument("--budget", action="append", default=[], metavar="NAME=VALUE", help="每次运行的预算（同 /budget，可重复）")
+    bench_parser.add_argument("--max-usd", type=float, default=None, metavar="USD",
+                              help="真实模型的费用上限：逐题运行，预计会超出时不再启动下一题")
     bench_parser.add_argument("--approve", choices=["ask", "edit", "yolo"], default="edit", help="运行的前提权限（默认 edit）")
     bench_parser.add_argument("--workdir", default=None, metavar="DIR", help="把各题的工作目录建在 DIR 下并保留（默认临时目录，用完即删）")
     bench_parser.add_argument("--timeout", type=float, default=None, metavar="SECONDS", help="单个进程的时间上限（默认 1200）")
@@ -328,6 +330,7 @@ def main(argv=None):
             ab_what=getattr(args, "ab_what", "all"),
             ab_out=getattr(args, "ab_out", None),
             ab_restart=bool(getattr(args, "ab_restart", False)),
+            max_usd=getattr(args, "max_usd", None),
         )
 
     # 【会话查询】处理 --list-sessions 命令
