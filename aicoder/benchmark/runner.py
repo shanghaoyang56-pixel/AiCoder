@@ -316,7 +316,9 @@ def run_task(task: BenchmarkTask, model_name: str | None = None, *, scripted: bo
         if any(workspace.iterdir()):
             raise ValueError(f"the workspace is not empty: {workspace}")
         task.setup(workspace)
-        if task.git:
+        if task.git or not scripted:
+            # A real model runs shell commands, and only git shows what they
+            # changed: without it an honest run could never report success.
             _init_git(workspace)
         result.workspace = str(workspace)
         first_script = scripts / "first.json"
@@ -383,6 +385,7 @@ def _absorb(result: TaskResult, streams: list, last: Outcome) -> None:
     result.model_calls, result.tool_calls = usage.model_calls, usage.tool_calls
     result.input_tokens, result.output_tokens = usage.input_tokens, usage.output_tokens
     result.token_quality = usage.token_quality or "unknown"
+    result.cost_usd = usage.cost_usd  # of every process, also one that never got to its last line
     results = [e["payload"] for s in streams for e in s.events if e["kind"] == "verification_result"]
     result.checks = [{"task_id": c.get("task_id", ""), "status": c.get("status", ""),
                       "required": bool(c.get("required", True)), "project": c.get("project") or ""} for c in results]
@@ -399,8 +402,6 @@ def _absorb(result: TaskResult, streams: list, last: Outcome) -> None:
         result.reported_success = result.status == "succeeded"
         result.repair_rounds = int(payload.get("repair_rounds") or 0)
         result.resumed_from = str((started[-1] if started else {}).get("resumed_from") or "")
-        if (payload.get("usage") or {}).get("cost_usd") is not None:
-            result.cost_usd = float(payload["usage"]["cost_usd"])
     elif last.error:
         result.status = "timeout"
         result.error = result.error or last.error
@@ -421,6 +422,8 @@ def _line(result: TaskResult) -> str:
     mark = "PASS" if result.success else "FAIL"
     text = (f"    {mark}  {result.latency_s:>6.1f}s  model={result.model_calls} tools={result.tool_calls} "
             f"{result.status or '-'}/{result.finish_reason or '-'}")
+    if result.cost_usd is not None:
+        text += f"  ${result.cost_usd:.4f}"
     if result.resumed:
         text += "  (resumed)"
     if result.run_notes:
@@ -432,14 +435,19 @@ def _line(result: TaskResult) -> str:
 
 def run_benchmark(task_id: str | None = None, model_name: str | None = None, *, tasks=None,
                   scripted: bool = False, variant: str = "reference", jobs: int = 1, keep: bool = False,
-                  workdir=None, approve: str = APPROVE, budget=(), timeout: float = TIMEOUT_S, log=print) -> BenchmarkReport:
+                  workdir=None, approve: str = APPROVE, budget=(), timeout: float = TIMEOUT_S, max_usd: float | None = None, log=print) -> BenchmarkReport:
     """Run the selected tasks, each in its own process and directory.
 
     ``jobs`` > 1 runs that many at a time.  That is safe because nothing is
     shared: the working directory of this process is never changed, and
     every task has its own workspace, session and event log.
+
+    ``max_usd`` caps a real model's bill.  Tasks then run one after another,
+    and one does not start when the dearest so far would take the total over
+    the cap, or when a run's cost is unknown.  A run in progress is not cut
+    off: what one run can spend is limited by its ``budget``.
     """
-    selected = [get_task(task_id)] if task_id else list(tasks or ALL_TASKS)
+    selected = [get_task(i.strip()) for i in task_id.split(",")] if task_id else list(tasks or ALL_TASKS)
     selected = [t for t in selected if t is not None]
     report = BenchmarkReport(model_kind="scripted" if scripted else "real", variant=variant)
 
@@ -449,7 +457,21 @@ def run_benchmark(task_id: str | None = None, model_name: str | None = None, *, 
                         approve=approve, budget=budget, timeout=timeout, keep=keep)
 
     outcomes: dict[str, TaskResult] = {}
-    if jobs > 1 and len(selected) > 1:
+    if max_usd is not None and not scripted:
+        spent, dearest, stop = 0.0, 0.0, ""
+        for task in selected:
+            if not stop and spent + dearest >= max_usd:
+                stop = f"cost cap: {spent:.4f} USD spent, the next run may cost {dearest:.4f}, cap {max_usd:g}"
+            if stop:
+                outcomes[task.id] = TaskResult(task_id=task.id, category=task.category, model_kind="real",
+                                               model=model_name or "default", error=f"not run — {stop}")
+                continue
+            done = outcomes[task.id] = one(task)
+            if done.cost_usd is not None:
+                spent, dearest = spent + done.cost_usd, max(dearest, done.cost_usd)
+            elif done.attempts:
+                stop = f"the cost of {task.id} is unknown, so the cap cannot be enforced"
+    elif jobs > 1 and len(selected) > 1:
         with ThreadPoolExecutor(max_workers=jobs) as pool:
             futures = {pool.submit(one, task): task for task in selected}
             for future in as_completed(futures):
@@ -491,7 +513,8 @@ def run_benchmark_cli(task_id: str | None = None, json_path: str | None = None, 
                       variant: str = "reference", jobs: int = 1, self_test: bool = False, expect: str | None = None,
                       keep: bool = False, workdir: str | None = None, budget=(), approve: str = APPROVE,
                       timeout: float = TIMEOUT_S, ab: str | None = None, ab_what: str = "all",
-                      ab_out: str | None = None, ab_restart: bool = False) -> int:
+                      ab_out: str | None = None, ab_restart: bool = False,
+                      max_usd: float | None = None) -> int:
     """The ``aicoder benchmark`` subcommand.
 
     Exit code: 0 when the outcome is what ``--expect`` says (``pass``: every
@@ -524,8 +547,12 @@ def run_benchmark_cli(task_id: str | None = None, json_path: str | None = None, 
             print(f"Self-test written to {json_path}")
         return 0 if report.ok else 1
 
-    if task_id and get_task(task_id) is None:
-        print(f"Unknown task: {task_id}. Use --list to see available tasks.")
+    unknown = [i for i in (task_id or "").split(",") if task_id and get_task(i.strip()) is None]
+    if unknown:
+        print(f"Unknown task: {', '.join(unknown)}. Use --list to see available tasks.")
+        return 2
+    if max_usd is not None and max_usd <= 0:
+        print("--max-usd must be positive.")
         return 2
     if category and not [t for t in ALL_TASKS if t.category == category]:
         print(f"Unknown category: {category}. One of: {', '.join(sorted({t.category for t in ALL_TASKS}))}.")
@@ -541,7 +568,8 @@ def run_benchmark_cli(task_id: str | None = None, json_path: str | None = None, 
 
     tasks = [t for t in ALL_TASKS if not category or t.category == category]
     report = run_benchmark(task_id, model_name, tasks=tasks, scripted=scripted, variant=variant, jobs=jobs,
-                           keep=keep, workdir=workdir, approve=approve, budget=budget, timeout=timeout)
+                           keep=keep, workdir=workdir, approve=approve, budget=budget, timeout=timeout,
+                           max_usd=max_usd)
     print()
     print(render_report(report))
     if json_path:
