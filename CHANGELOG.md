@@ -838,6 +838,9 @@ layer enforces; the model is never its own permission administrator.
 - **`aicoder benchmark` had no cost cap** outside the A/B experiment. `--max-usd`
   adds one, and `--task` takes several ids. A real model's workspace is now a git
   repository, so a run that used the shell can report success
+- **The lint check did not run where only ruff is installed**, unless the project
+  configured ruff. It now uses ruff there, for errors and not for style, and
+  `ruff.toml` counts as configuring it
 
 **What the first Linux run found** (CI on the pushed tree, 2026-12-24: 9
 failures, 2272 passed — none of it reachable from the Windows machine the
