@@ -51,7 +51,7 @@ AiCoder/
 │   ├── tools/            # 13 个工具 + 权限 + 执行器
 │   ├── context/          # 上下文打包与压缩
 │   ├── events/           # 事件存储与回放
-│   ├── benchmark/        # 32 题的评测、判定器自测、A/B 实验
+│   ├── benchmark/        # 40 题的评测、判定器自测、A/B 实验
 │   ├── exec_runner.py    # aicoder exec（非交互）
 │   ├── scripted.py       # 脚本模型（不需要密钥）
 │   └── tests/            # 后端测试
@@ -83,7 +83,7 @@ aicoder exec --json --approve edit "…"     # 给程序读的结果：一行一
 
 **默认型号是 `deepseek/deepseek-flash`。** 别名 `machao-flash` 指向它，`machao-pro` 指向 `deepseek/deepseek-v4-pro`（单价更高）。旧型号 `deepseek-chat`、`deepseek-reasoner` 已在 2026-07-24 停用：如果你的 `~/.aicoder/settings.json` 是以前生成的，请把里面的 `default_model` 改过来，已有的配置文件不会自动更新。没登记的型号名按默认的 Token 上限处理（输入 131072、输出 8192）。
 
-**真实模型只做过一次冒烟，不是评测。** 这一轮改动之后，用 `deepseek/deepseek-flash` 做过一次真实调用（模型正常返回；共 4 次模型调用、3 次工具调用，没有改动任何文件）。真实模型的评测和 A/B 实验（计划里的 H18）没有运行，见 [docs/evaluation.md](docs/evaluation.md)。第一次在 TUI 里用真实模型时暴露并修掉了四个问题（子进程继承后端的标准输入会挂住、界面在运行结束后卡在 streaming、审批提示不写明命令、闲聊被当成改代码任务），见 CHANGELOG 的 Fixed 和 Changed。之后又在 TUI 里用同一句问候复核过几次：模型只回答、不改代码，运行以“已回答”结束。仍待处理的一件：这个型号的 Token 用量没有被实测到（显示为估算，输出记 0、费用记 0.0）。
+**真实模型只做过一轮 8 题的小评测**（2026-12-28，判定通过 8 / 8；题目偏简单，不能当成功率），A/B 实验（计划里的 H18）没有运行，见 [docs/evaluation.md](docs/evaluation.md)。更早的一次冒烟里，用 `deepseek/deepseek-flash` 做过一次真实调用（模型正常返回；共 4 次模型调用、3 次工具调用，没有改动任何文件）。第一次在 TUI 里用真实模型时暴露并修掉了四个问题（子进程继承后端的标准输入会挂住、界面在运行结束后卡在 streaming、审批提示不写明命令、闲聊被当成改代码任务），见 CHANGELOG 的 Fixed 和 Changed。之后又在 TUI 里用同一句问候复核过几次：模型只回答、不改代码，运行以“已回答”结束。
 
 ## 启动 TUI
 
@@ -149,8 +149,8 @@ java -jar aicoder-server\target\aicoder-server-0.1.0.jar --aicoder.server.regist
 | `.venv\Scripts\python.exe -m pytest -q -rs aicoder/tests` | 后端全量（2298 个）。需要真实工具链的用例默认跳过，`$env:AICODER_REAL_TOOLS = "1"` 后才跑 | 热缓存 16～19 分钟；全新环境第一次约 42 分钟 |
 | `aicoder-tui`：`npm run typecheck`、`npm test`、`npm run build` | TUI 类型检查、单元测试（107 个）、构建 | 约 1 分钟 |
 | `mvn -B -f aicoder-server/pom.xml test` | Java 任务服务（38 个：假 Worker、真实的 Python 子进程、被强杀再重启的真实服务进程） | 约 3 分钟 |
-| `.venv\Scripts\python.exe -m aicoder benchmark --selftest` | 判定器自测：32 题，初始状态和 46 个坏样本必须被拒，参考解必须被接受 | 1.5～3 分钟 |
-| `… benchmark --script --jobs 4 --expect pass` / `… --script --claim --jobs 4 --expect fail` | 脚本模型的两遍回归：参考解 32/32 通过，自称完成 0/32 通过 | 各约 2 分钟 |
+| `.venv\Scripts\python.exe -m aicoder benchmark --selftest` | 判定器自测：40 题，初始状态和 66 个坏样本必须被拒，参考解必须被接受 | 1.5～3 分钟 |
+| `… benchmark --script --jobs 4 --expect pass` / `… --script --claim --jobs 4 --expect fail` | 脚本模型的两遍回归：参考解 40/40 通过，自称完成 0/40 通过 | 各约 2 分钟 |
 | `python demos\run_demo.py all --rounds 2` | 三段演示各两轮 | 约 6 分钟 |
 
 CI（[.github/workflows/ci.yml](.github/workflows/ci.yml)）在后端任务里跑 lint、pytest 和评测的三条无密钥命令，在另外的任务里跑 TUI 与 Java 测试；工作流里没有任何密钥。
@@ -179,7 +179,7 @@ CI（[.github/workflows/ci.yml](.github/workflows/ci.yml)）在后端任务里�
 
 **明确排除**：
 
-- **真实模型的评测与 A/B 实验**（计划里的 H18）：没有运行，没有任何提升数字。文档里出现的 32/32、0/32 都是脚本模型的回归，不是模型成绩。
+- **真实模型的 A/B 实验**（计划里的 H18）：没有运行，没有任何提升数字；真实模型的评测只有一轮 8 题。文档里出现的 32/32、0/32 都是脚本模型的回归，不是模型成绩。
 - **真实模型的运行**：这一轮改动之后只做过一次冒烟（见上文），交互式 CLI 和 TUI 在真实模型下的完整使用没有验证。
 - **Linux / macOS**：见上。
 - PyPI 上的 `aicoder` 包由打 tag 触发发布，可能落后于本仓库；本页的验证针对源码安装。

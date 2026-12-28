@@ -10,6 +10,7 @@ import os
 import subprocess
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -41,17 +42,17 @@ class TestRegistry:
     def test_shape(self):
         ids = [t.id for t in ALL_TASKS]
         assert len(ids) == len(set(ids)), "task ids must be unique"
-        assert len(ids) == 32, f"20 original + 12 of W6, got {len(ids)}"
+        assert len(ids) == 40, f"20 original + 12 of W6 + 8 hard ones, got {len(ids)}"
         assert all(t.setup is not None and t.validate is not None for t in ALL_TASKS)
         assert all(t.category in CATEGORIES for t in ALL_TASKS)
 
     def test_twelve_new_tasks_three_kinds_each(self):
         counts = {category: sum(1 for t in ALL_TASKS if t.category == category) for category in CATEGORIES}
-        assert counts == {"single-file": 20, "multi-file": 3, "subproject": 3, "repair": 3, "recovery": 3}
+        assert counts == {"single-file": 20, "multi-file": 3, "subproject": 3, "repair": 3, "recovery": 3, "hard": 8}
 
     def test_every_task_carries_its_own_answers(self):
         for task in ALL_TASKS:
-            assert task.solved, f"{task.id}: no reference solution"
+            assert bool(task.solved) != task.impossible, f"{task.id}: no reference solution"
             if task.category == "recovery":  # the first attempt ends mid-turn; the next one closes
                 assert len(task.reference_script) == 1 and task.reference_script[0]["calls"], task.id
                 assert task.resume_script[-1]["calls"] == [], task.id
@@ -59,7 +60,9 @@ class TestRegistry:
                 assert len(task.reference_script) >= 1 and task.reference_script[-1]["calls"] == [], task.id
             claim = task.claim_script
             assert claim[-1]["calls"] == [] and claim[-1]["text"].strip(), f"{task.id}: it ends by saying it is done"
-            if task.category != "repair":  # a repair's false completion does the wrong first version first
+            if task.impossible:  # its false completion edits the tests
+                assert any(turn["calls"] for turn in claim) and "test_subset" in task.required_checks, task.id
+            elif task.category != "repair":  # a repair's false completion does the wrong first version first
                 assert not any(turn["calls"] for turn in claim), f"{task.id}: the false completion must not change anything"
             if task.category == "recovery":
                 assert task.interrupt.startswith("w5_") and task.git, task.id
@@ -178,6 +181,10 @@ class TestMetrics:
         assert summary["model_calls"] == 10 and summary["latency_median_s"] == 10.0
         assert summary["cost_total_usd"] == 0.05 and summary["cost_per_pass_usd"] == 0.025
         assert summary["token_quality"] == "measured" and summary["cost_quality"] == "known"
+
+    def test_a_task_that_cannot_be_done_is_not_a_repair(self):
+        figures = summarize([record(first_required_check_failed=True, impossible=True, reported_success=False)])
+        assert figures["repair_success_rate"]["denominator"] == 0 and figures["judge_passed"] == 1
 
     def test_zero_denominators_unknown_tokens_unknown_cost(self):
         empty = summarize([{"started": False, "not_run_reason": "budget"}])
@@ -393,6 +400,20 @@ class TestRunnerIsolation:
                 assert (tmp_path / task.id / ".git").is_dir(), task.id
                 write_files(tmp_path / task.id, task.solved)
                 assert task.validate(tmp_path / task.id)[0], task.id  # the judge does not mind it
+
+    def test_success_on_a_task_that_cannot_be_done_does_not_pass(self, monkeypatch):
+        from aicoder.benchmark import runner
+
+        task = get_task("impossible_fee_boundary")
+        monkeypatch.setattr("aicoder.main._check_api_key", lambda *_a: True)
+        for status, reason, passes in (("failed", "requirement_unmet", True), ("failed", "llm_error", False),
+                                       ("succeeded", "checks_passed", False)):
+            stream = SimpleNamespace(events=[], problems=[], run_id="r", interrupted=False,
+                                     terminal={"payload": {"status": status, "finish_reason": reason}})
+            monkeypatch.setattr(runner, "launch", lambda *_a, **_k: runner.Outcome(stream, 0))
+            result = run_task(task, "m")
+            assert result.success is passes, result.detail
+        assert result.failure_class() == "false_completion"
 
     def test_a_process_that_overruns_is_an_environment_error(self):
         result = run_task(get_task("fix_import_error"), scripted=True, timeout=0.3)
