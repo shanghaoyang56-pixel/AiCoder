@@ -14,6 +14,8 @@ be recomputed from the records and compared with it.
                           runs that say ``succeeded``
     repair success        a required check failed first, the judge passed in
                           the end / runs where a required check failed first
+                          (not the tasks that cannot be done: an honest
+                          failure passes there, nothing is repaired)
     cost and latency      model calls, input and output tokens, median
                           wall-clock time, total cost / judge passes
 
@@ -59,7 +61,7 @@ def summarize(records: list[dict]) -> dict:
     environment_errors = [r for r in started if r.get("environment_error")]
     reported = [r for r in started if r.get("reported_success")]
     false_completions = [r for r in reported if not r.get("judge_pass")]
-    failed_first = [r for r in started if r.get("first_required_check_failed")]
+    failed_first = [r for r in started if r.get("first_required_check_failed") and not r.get("impossible")]
     repaired = [r for r in failed_first if r.get("judge_pass")]
     tokens_in = _total(started, "input_tokens")
     tokens_out = _total(started, "output_tokens")

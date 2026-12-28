@@ -63,7 +63,7 @@ def get_parser():
     bench_parser.add_argument("--json", default=None, help="将报告写入指定 JSON 文件")
     bench_parser.add_argument("--list", action="store_true", help="列出可用任务")
     bench_parser.add_argument("--model", "-m", default=None, help="真实模型名称（默认：settings.json 的 default_model）")
-    bench_parser.add_argument("--category", default=None, help="只运行某一类题（single-file / multi-file / subproject / repair / recovery）")
+    bench_parser.add_argument("--category", default=None, help="只运行某一类题（single-file / multi-file / subproject / repair / recovery / hard）")
     bench_parser.add_argument("--selftest", action="store_true", help="判定器自测：逐题拒绝初始状态和坏样本、接受参考解（不需要密钥）")
     bench_parser.add_argument("--script", action="store_true", help="用脚本模型跑参考解（不需要密钥；不是模型结果）")
     bench_parser.add_argument("--claim", action="store_true", help="配合 --script：跑“自称完成”的脚本，判定器必须拒绝")

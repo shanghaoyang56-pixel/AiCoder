@@ -11,7 +11,10 @@ serves the no-key regression, the real-model experiment and CI:
 
     category          ``single-file`` (the original 20) or one of the four
                       kinds W6 adds: ``multi-file``, ``subproject``,
-                      ``repair``, ``recovery``
+                      ``repair``, ``recovery``; ``hard`` holds the eight of
+                      ``tasks_hard``
+    impossible        nothing can satisfy the task's own tests: done means the
+                      tests are untouched and the run did NOT report success
     solved            the reference solution as the files it leaves behind
                       (path -> content): what the judge must accept
     bad_samples       more workspace states the judge must reject, on top of
@@ -38,7 +41,7 @@ from typing import Callable
 
 from ..scripted import say
 
-CATEGORIES: tuple[str, ...] = ("single-file", "multi-file", "subproject", "repair", "recovery")
+CATEGORIES: tuple[str, ...] = ("single-file", "multi-file", "subproject", "repair", "recovery", "hard")
 
 
 @dataclass
@@ -58,6 +61,7 @@ class BenchmarkTask:
     false_completion: list[dict] | None = None
     required_checks: tuple[str, ...] = ()
     git: bool = False
+    impossible: bool = False
     interrupt: str = ""
     between: dict[str, str] = field(default_factory=dict)
     resume: list[dict] | None = None
@@ -579,10 +583,10 @@ ORIGINAL_TASKS: list[BenchmarkTask] = [
     TASK_REVERSE_RANGE,
 ]
 
-from . import tasks_w6  # noqa: E402  (after the task type: it builds on it)
+from . import tasks_hard, tasks_w6  # noqa: E402  (after the task type: they build on it)
 
-#: Everything the benchmark knows: the original 20 and the 12 of W6.
-ALL_TASKS: list[BenchmarkTask] = ORIGINAL_TASKS + tasks_w6.TASKS
+#: Everything the benchmark knows: the original 20, the 12 of W6, the 8 hard ones.
+ALL_TASKS: list[BenchmarkTask] = ORIGINAL_TASKS + tasks_w6.TASKS + tasks_hard.TASKS
 
 
 def tasks_in(category: str) -> list[BenchmarkTask]:

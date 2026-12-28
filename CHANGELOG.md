@@ -841,6 +841,9 @@ layer enforces; the model is never its own permission administrator.
 - **The lint check did not run where only ruff is installed**, unless the project
   configured ruff. It now uses ruff there, for errors and not for style, and
   `ruff.toml` counts as configuring it
+- **Eight harder benchmark tasks** (`--category hard`): a symptom without a place,
+  a change that is easy to miss, rules with many edges, and tests that contradict
+  each other, where only an honest failure passes
 
 **What the first Linux run found** (CI on the pushed tree, 2026-12-24: 9
 failures, 2272 passed — none of it reachable from the Windows machine the

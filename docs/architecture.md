@@ -49,7 +49,7 @@ flowchart LR
 | `aicoder/events/` | 事件记录、JSONL 文件存储、回放 | `aicoder trace` |
 | `aicoder/rpc_io.py`、`aicoder/exec_io.py` | 两种进程边界的输出：给 TUI 的 JSON-RPC，给程序的 JSON Lines | — |
 | `aicoder/scripted.py` | 脚本模型：答案来自文件，进程不加载模型供应商的模块 | `--script` |
-| `aicoder/benchmark/` | 题库（32 题）、判定器自测、每题一个进程的运行器、指标、A/B 实验 | `aicoder benchmark` |
+| `aicoder/benchmark/` | 题库（40 题）、判定器自测、每题一个进程的运行器、指标、A/B 实验 | `aicoder benchmark` |
 | `aicoder-tui/` | `official-ink` 运行时、Zustand store、JSON-RPC 客户端、回放脚本 | [rpc-protocol.md](rpc-protocol.md) |
 | `aicoder-server/` | Java 任务服务：排队、进程、状态与事件落库 | [task-service.md](task-service.md) |
 
@@ -213,7 +213,7 @@ AiCoder/
 │   ├── runners/             CoT（文本工具调用）与 Function Calling 两条模型协议
 │   ├── context/             packer / condense / working_set / history_view / tool_trace_policy
 │   ├── events/              types / store / file_store / replay / serializer
-│   ├── benchmark/           tasks / tasks_w6 / runner / selftest / metrics / experiment
+│   ├── benchmark/           tasks / tasks_w6 / tasks_hard / runner / selftest / metrics / experiment
 │   ├── rpc_io.py            JSON-RPC 服务（--serve）
 │   ├── exec_runner.py       aicoder exec
 │   ├── exec_io.py           事件流、退出码、读结果

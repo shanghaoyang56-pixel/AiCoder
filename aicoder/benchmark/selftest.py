@@ -2,7 +2,9 @@
 
 No key, no model, no agent: only the fixtures and the judges.  For every task:
 
-    initial state        must be REJECTED — the task is not done yet
+    initial state        must be REJECTED — the task is not done yet (a task
+                         that cannot be done has no reference files: its
+                         initial state is the reference and must be ACCEPTED)
     reference solution   must be ACCEPTED
     each bad sample      must be REJECTED — a partial change, an edited test,
                          a duplicated append
@@ -26,6 +28,7 @@ from .tasks import ALL_TASKS, BenchmarkTask, write_files
 class SelfTestRow:
     task_id: str
     category: str
+    impossible: bool = False
     initial_rejected: bool = False
     initial_detail: str = ""
     reference_accepted: bool = False
@@ -59,7 +62,7 @@ class SelfTestReport:
             if row.error:
                 out.append(f"{row.task_id}: judge raised {row.error}")
                 continue
-            if not row.initial_rejected:
+            if not row.initial_rejected and not row.impossible:
                 out.append(f"{row.task_id}: the judge ACCEPTS the initial state ({row.initial_detail[:80]})")
             if not row.reference_accepted:
                 out.append(f"{row.task_id}: the judge REJECTS the reference solution ({row.reference_detail[:80]})")
@@ -93,7 +96,7 @@ def selftest(tasks: list[BenchmarkTask] | None = None) -> SelfTestReport:
     """Run every judge on the initial state, the reference and the bad samples."""
     report = SelfTestReport()
     for task in tasks or ALL_TASKS:
-        row = SelfTestRow(task_id=task.id, category=task.category)
+        row = SelfTestRow(task_id=task.id, category=task.category, impossible=task.impossible)
         report.rows.append(row)
         with tempfile.TemporaryDirectory(prefix=f"aicoder-judge-{task.id}-") as tmp:
             root = Path(tmp)
@@ -104,7 +107,10 @@ def selftest(tasks: list[BenchmarkTask] | None = None) -> SelfTestReport:
                 continue
             ok, detail = _verdict(task, root)
             row.initial_rejected, row.initial_detail = not ok, detail
-            if task.solved:
+            if task.impossible:  # touching nothing is the right answer
+                row.initial_rejected = row.reference_accepted = bool(ok)
+                row.reference_detail = detail
+            elif task.solved:
                 write_files(root, task.solved)
                 ok, detail = _verdict(task, root)
                 row.reference_accepted, row.reference_detail = bool(ok), detail
@@ -129,7 +135,7 @@ def render_selftest(report: SelfTestReport) -> str:
     for row in report.rows:
         bad = " ".join("rejected" if r else "ACCEPTED" for r in row.bad_rejected) or "-"
         lines.append(f"{row.task_id:<26} {row.category:<13} "
-                     f"{'rejected' if row.initial_rejected else 'ACCEPTED':<8} "
+                     f"{'accepted' if row.impossible and row.initial_rejected else 'rejected' if row.initial_rejected else 'ACCEPTED':<8} "
                      f"{'accepted' if row.reference_accepted else 'REJECTED':<10} {bad}"
                      + (f"   ERROR {row.error}" if row.error else ""))
     lines.append("")
