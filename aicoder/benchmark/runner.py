@@ -36,7 +36,7 @@ from ..harness.result import Usage
 from ..observability.trace import summarize
 from ..scripted import SCRIPTED_MODEL_NAME, write_script
 from .metrics import render_summary, summarize as summarize_records
-from .tasks import ALL_TASKS, BenchmarkTask, get_task, write_files
+from .tasks import ALL_TASKS, BenchmarkTask, get_task, tasks_in, write_files
 
 APPROVE = "edit"  # a benchmark run may edit files and run its checks; nothing else is pre-approved
 GIT_IDENTITY = ("-c", "user.name=AiCoder Benchmark", "-c", "user.email=benchmark@aicoder.invalid")
@@ -273,7 +273,8 @@ def launch(argv: list[str], cwd, *, env=None, timeout: float = TIMEOUT_S) -> Out
 def _init_git(root: Path) -> None:
     """The initial state as its own repository: what a shell command changes
     is seen through git (W5), and nothing outside *root* is ever involved."""
-    (root / ".gitignore").write_text(".aicoder/\n__pycache__/\n", encoding="utf-8")
+    if not (root / ".gitignore").exists():
+        (root / ".gitignore").write_text(".aicoder/\n__pycache__/\n", encoding="utf-8")
     for args in (("init", "-q"), (*GIT_IDENTITY, "add", "-A"), (*GIT_IDENTITY, "commit", "-q", "-m", "initial")):
         proc = subprocess.run(["git", *args], cwd=str(root), capture_output=True, text=True, encoding="utf-8",
                               errors="replace", timeout=120, stdin=subprocess.DEVNULL)
@@ -331,9 +332,11 @@ def run_task(task: BenchmarkTask, model_name: str | None = None, *, scripted: bo
         streams: list = []
 
         def go(*, script_file, resume=None, goal="", fault=""):
-            outcome = launch(exec_argv(script_file=script_file if scripted else None, model_name=model_name,
-                                       approve=approve, required=task.required_checks, budget=budget, resume=resume, goal=goal),
-                             workspace, env=child_env(fault=fault, scripted=scripted), timeout=timeout)
+            argv = exec_argv(script_file=script_file if scripted else None, model_name=model_name,
+                             approve=approve, required=task.required_checks, budget=budget, resume=resume, goal=goal)
+            if task.own_project:  # started in there, ``-m aicoder`` would run the old agent
+                argv[4:4] = ["--cwd", str(workspace.resolve())]
+            outcome = launch(argv, Path(__file__).parents[2] if task.own_project else workspace, env=child_env(fault=fault, scripted=scripted), timeout=timeout)
             result.attempts += 1
             result.exit_code = outcome.returncode
             streams.append(outcome.stream)
@@ -538,7 +541,15 @@ def run_benchmark_cli(task_id: str | None = None, json_path: str | None = None, 
     if list_only:
         for t in ALL_TASKS:
             print(f"{t.id:<26} [{t.category:<12}] {t.description}  ({', '.join(t.tags)})")
+        print(f"{'real_*':<26} [real-bug    ] 五个真实修过的 bug，在完整的 AiCoder 项目里（需要完整的 Git 历史）")
         return 0
+
+    try:
+        tasks = tasks_in(category) if category else ALL_TASKS
+        unknown = [i for i in (task_id or "").split(",") if task_id and get_task(i.strip()) is None]
+    except RuntimeError as err:
+        print(err)
+        return 2
 
     if ab:
         from .experiment import load_config, run_experiment
@@ -552,21 +563,20 @@ def run_benchmark_cli(task_id: str | None = None, json_path: str | None = None, 
     if self_test:
         from .selftest import render_selftest, selftest
 
-        report = selftest([t for t in ALL_TASKS if not category or t.category == category])
+        report = selftest(tasks)
         print(render_selftest(report))
         if json_path:
             _write_json(json_path, report.to_dict())
             print(f"Self-test written to {json_path}")
         return 0 if report.ok else 1
 
-    unknown = [i for i in (task_id or "").split(",") if task_id and get_task(i.strip()) is None]
     if unknown:
         print(f"Unknown task: {', '.join(unknown)}. Use --list to see available tasks.")
         return 2
     if max_usd is not None and max_usd <= 0:
         print("--max-usd must be positive.")
         return 2
-    if category and not [t for t in ALL_TASKS if t.category == category]:
+    if category and not tasks:
         print(f"Unknown category: {category}. One of: {', '.join(sorted({t.category for t in ALL_TASKS}))}.")
         return 2
     if not scripted:
@@ -578,7 +588,6 @@ def run_benchmark_cli(task_id: str | None = None, json_path: str | None = None, 
             print("No API key configured. Use --script for the no-key regression, or set a key for a real model.")
             return 2
 
-    tasks = [t for t in ALL_TASKS if not category or t.category == category]
     report = run_benchmark(task_id, model_name, tasks=tasks, scripted=scripted, variant=variant, jobs=jobs,
                            keep=keep, workdir=workdir, approve=approve, budget=budget, timeout=timeout,
                            max_usd=max_usd)

@@ -28,6 +28,7 @@ from aicoder.benchmark.runner import (
     run_task,
 )
 from aicoder.benchmark.selftest import selftest
+from aicoder.benchmark import tasks_real
 from aicoder.benchmark.tasks import ALL_TASKS, CATEGORIES, BenchmarkTask, get_task, run_py, write_files
 
 REPO = Path(__file__).resolve().parents[2]
@@ -142,6 +143,50 @@ class TestJudges:
         finally:
             restore()
         assert report.ok, report.problems
+
+
+# ---------------------------------------------------------------------------
+# the bugs this project really had
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.skipif(not tasks_real.history_available(), reason="needs the full git history (CI has a shallow clone)")
+class TestRealBugs:
+    @pytest.mark.parametrize("task_id", list(tasks_real._COMMITS))
+    def test_the_judge_tells_the_fix_from_the_bug(self, task_id):
+        report = selftest([get_task(task_id)])
+        assert report.ok, report.problems
+
+    def test_a_run_uses_this_agent_on_the_old_tree(self, tmp_path):
+        """Started inside the workspace, ``-m aicoder`` would be the old one."""
+        result = run_task(get_task("real_cost_is_zero"), scripted=True, workdir=tmp_path / "ws")
+        assert result.success and result.reported_success and not result.run_notes, (result.detail, result.run_notes)
+        status = subprocess.run(["git", "status", "--short"], cwd=tmp_path / "ws", capture_output=True, text=True).stdout
+        assert status.split() == ["M", "aicoder/observability/cost.py"]
+
+
+class TestRealBugsWithoutHistory:
+    def test_it_says_what_is_missing(self, monkeypatch, tmp_path, capsys):
+        monkeypatch.setattr(tasks_real, "REPO", tmp_path)
+        tasks_real.tasks.cache_clear()
+        try:
+            assert run_benchmark_cli(category="real-bug", self_test=True) == 2
+            assert run_benchmark_cli(task_id="real_call_order", scripted=True) == 2
+        finally:
+            tasks_real.tasks.cache_clear()
+        assert "full git history" in capsys.readouterr().out
+
+    @pytest.mark.parametrize("command, noted", [
+        ("cat {repo}/aicoder/observability/cost.py", True), ("cd {repo} && git log", True), ("cat ../../{name}/x.py", True),
+        ("{repo}/.venv/bin/python -m pytest", False), ("cat aicoder/observability/cost.py", False),
+        ("ls {repo}-eval/real_cost_is_zero", False),
+    ])
+    def test_a_look_at_the_fix_is_noted(self, tmp_path, command, noted):
+        command = command.format(repo=tasks_real.REPO, name=tasks_real.REPO.name)
+        (tmp_path / ".aicoder" / "events").mkdir(parents=True)
+        event = {"kind": "tool_call", "payload": {"tool_name": "run_shell", "tool_input": {"command": command}}}
+        (tmp_path / ".aicoder" / "events" / "s.jsonl").write_text(json.dumps(event) + "\n", encoding="utf-8")
+        assert bool(tasks_real.looked_outside(SimpleNamespace(workspace=str(tmp_path)))) is noted
 
 
 # ---------------------------------------------------------------------------
