@@ -844,6 +844,9 @@ layer enforces; the model is never its own permission administrator.
 - **Eight harder benchmark tasks** (`--category hard`): a symptom without a place,
   a change that is easy to miss, rules with many edges, and tests that contradict
   each other, where only an honest failure passes
+- **Five benchmark tasks from bugs this project had** (`--category real-bug`):
+  the workspace is the whole of AiCoder just before the fix, the judge a set of
+  tests the model does not see. Needs the full git history
 - **A failed judge says what failed**: `f(1) == [1] -- got [1, 0]` in place of a
   bare `AssertionError`. What a judge accepts has not changed
 

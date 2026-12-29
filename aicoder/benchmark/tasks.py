@@ -63,6 +63,7 @@ class BenchmarkTask:
     required_checks: tuple[str, ...] = ()
     git: bool = False
     impossible: bool = False
+    own_project: bool = False  # the workspace is an older AiCoder: see runner.run_task
     interrupt: str = ""
     between: dict[str, str] = field(default_factory=dict)
     resume: list[dict] | None = None
@@ -609,15 +610,19 @@ ORIGINAL_TASKS: list[BenchmarkTask] = [
     TASK_REVERSE_RANGE,
 ]
 
-from . import tasks_hard, tasks_w6  # noqa: E402  (after the task type: they build on it)
+from . import tasks_hard, tasks_real, tasks_w6  # noqa: E402  (after the task type: they build on it)
 
 #: Everything the benchmark knows: the original 20, the 12 of W6, the 8 hard ones.
 ALL_TASKS: list[BenchmarkTask] = ORIGINAL_TASKS + tasks_w6.TASKS + tasks_hard.TASKS
 
 
 def tasks_in(category: str) -> list[BenchmarkTask]:
+    if category == tasks_real.CATEGORY:
+        return list(tasks_real.tasks())
     return [t for t in ALL_TASKS if t.category == category]
 
 
 def get_task(task_id: str) -> BenchmarkTask | None:
+    if task_id in tasks_real._COMMITS:
+        return next(t for t in tasks_real.tasks() if t.id == task_id)
     return next((t for t in ALL_TASKS if t.id == task_id), None)

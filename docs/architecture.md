@@ -213,7 +213,7 @@ AiCoder/
 │   ├── runners/             CoT（文本工具调用）与 Function Calling 两条模型协议
 │   ├── context/             packer / condense / working_set / history_view / tool_trace_policy
 │   ├── events/              types / store / file_store / replay / serializer
-│   ├── benchmark/           tasks / tasks_w6 / tasks_hard / runner / selftest / metrics / experiment
+│   ├── benchmark/           tasks / tasks_w6 / tasks_hard / tasks_real / runner / selftest / metrics / experiment
 │   ├── rpc_io.py            JSON-RPC 服务（--serve）
 │   ├── exec_runner.py       aicoder exec
 │   ├── exec_io.py           事件流、退出码、读结果
