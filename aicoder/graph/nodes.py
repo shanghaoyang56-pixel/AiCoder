@@ -11,7 +11,7 @@ from typing import Any
 
 from ..coders.touched_files import TouchedFiles
 from ..context.packer import _message_tokens, compact_messages, is_tool_result
-from ..context.policies import get_context_budget_for_mode
+from ..context.policies import tool_output_budget
 from ..context.working_set import WorkingSet, call_relevance
 from ..exceptions import LLMError, RunCancelled, is_retryable_llm_error
 from ..harness.budget import stall_action, stall_fingerprint
@@ -193,7 +193,7 @@ def _trim_messages(coder, messages: list[dict], reserve: int = 4096, state: dict
 
     mode = getattr(getattr(coder, "tool_exec_state", None), "mode", None) or "act"
     try:
-        tool_budget = get_context_budget_for_mode(mode).tool_trace_tokens
+        tool_budget = tool_output_budget(mode, max_tokens)
         results = [m for m in messages if is_tool_result(m)]
         within_tool_budget = not results or sum(
             _message_tokens(token_fn, m) for m in results

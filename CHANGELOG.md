@@ -6,6 +6,20 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Fixed
+
+**A run on a large project lost the source it had just read**
+
+- Tool outputs may now take half the model's window instead of a fixed 8000
+  tokens. The fixed figure held three or four pieces of source; two of the five
+  real-bug benchmark tasks read the same files until their 30 model calls were
+  used up and changed nothing
+- An output that is shortened keeps up to 2000 characters (600 for an old one)
+  instead of 200 (60), and says that it can be read again. The old lengths remain for
+  where that is still too much
+- A tool call that DeepSeek writes as text, as it does on the last model call
+  where no tools are offered, is no longer reported as the final answer
+
 ### Added
 
 **W8 — a clean directory, the demos, and the evidence behind every claim**

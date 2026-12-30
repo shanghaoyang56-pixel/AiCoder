@@ -394,7 +394,8 @@ def _message_tokens(token_fn, message: dict) -> int:
 
 
 def _truncate_marker(kept: int, total: int, reason: str) -> str:
-    return f"\n...[output truncated: {kept} of {total} chars kept — {reason}]...\n"
+    return (f"\n...[output truncated: {kept} of {total} chars kept — {reason}; "
+            "to see the rest, read it again]...\n")
 
 
 def _shorten(content: str, allowance_tokens: int, reason: str) -> str:
@@ -483,15 +484,16 @@ def compact_messages(
     next step needs (W4 / H11).
 
     Two budgets: the whole input (``budget_tokens``: the model's window minus
-    the reserve) and the tool results in it (``tool_output_tokens``: the
-    mode's ``tool_trace_tokens``).
+    the reserve) and the tool results in it (``tool_output_tokens``: see
+    ``policies.tool_output_budget``).
 
     What can never be dropped: the system messages (the rules), the task
     goal, the latest few user instructions (reminders, unmet conditions) and
     the latest failure with its call.  The latest round's results are kept
     whole unless they alone overflow the window.
 
-    What gives way, in order: old tool outputs are shortened — least
+    What gives way, in order: old tool outputs are shortened, and shortened
+    again to a stub if that is not enough — least
     relevant first (``relevance(result, call)`` in 0..1 says which are about
     key files; recency counts too) — then the oldest tool rounds are dropped
     call and results together, then old plain history.  A call is never
@@ -524,7 +526,7 @@ def compact_messages(
     def round_of(index: int) -> list[int]:
         return next((g for g in rounds if index in g), [index])
 
-    def truncate(index: int, reason: str, max_tokens: int | None = None) -> None:
+    def truncate(index: int, reason: str, max_tokens: int | None = None, tight: bool = False) -> None:
         call = round_of(index)[0]
         tier = classify_output(
             is_failure=classes[index] == "failure",
@@ -532,7 +534,7 @@ def compact_messages(
             age_rank=sum(1 for g in rounds if g[0] > call),
             relevance=float(relevance(work[index], work[call])) if relevance else 0.0,
         )
-        allowance = output_allowance(tier.tier)
+        allowance = output_allowance(tier.tier, tight)
         if allowance is None and max_tokens is None:
             return  # must keep whole
         allowance_tokens = (allowance // 4) if allowance is not None else None
@@ -541,13 +543,14 @@ def compact_messages(
         label = reason if tier.reason in reason else f"{reason}: {tier.reason}"
         before = sizes[index]
         content = work[index].get("content") or ""
-        new_content = _shorten(content, allowance_tokens or 0, label)
+        # from the original, so that a second cut does not cut the first one's marker
+        new_content = _shorten(messages[index].get("content") or "", allowance_tokens or 0, label)
         if len(new_content) >= len(content):
             return
         work[index] = {**work[index], "content": new_content}
         sizes[index] = _message_tokens(token_fn, work[index])
+        report.truncated += index not in shortened
         shortened.add(index)
-        report.truncated += 1
         report.actions.append({
             "index": index, "kind": "truncate", "reason": label,
             "before": before, "after": sizes[index],
@@ -563,20 +566,21 @@ def compact_messages(
 
     # 1. the tool results alone: over their own budget -> shorten old outputs
     if tool_output_tokens is not None and output_total() > tool_output_tokens:
-        candidates = order([i for i, c in enumerate(classes)
-                            if c == "tool_output" and present[i] and i not in shortened])
-        for i in candidates:
-            if output_total() <= tool_output_tokens:
-                break
-            truncate(i, "tool_trace_budget")
+        candidates = order([i for i, c in enumerate(classes) if c == "tool_output"])
+        for tight in (False, True):
+            for i in candidates:
+                if output_total() <= tool_output_tokens:
+                    break
+                truncate(i, "tool_trace_budget", tight=tight)
 
     # 2. the whole input: over the window
     if total() > budget_tokens:
-        for i in order([i for i, c in enumerate(classes)
-                        if c == "tool_output" and present[i] and i not in shortened]):
-            if total() <= budget_tokens:
-                break
-            truncate(i, "context_window")
+        candidates = order([i for i, c in enumerate(classes) if c == "tool_output"])
+        for tight in (False, True):
+            for i in candidates:
+                if total() <= budget_tokens:
+                    break
+                truncate(i, "context_window", tight=tight)
         # oldest rounds, call and results together
         for group in rounds:
             if total() <= budget_tokens:

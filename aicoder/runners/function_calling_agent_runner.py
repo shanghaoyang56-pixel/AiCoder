@@ -6,6 +6,7 @@ Design reference: docs/aicoder-agent-runner-refactor-design-v1.md §6.4
 from __future__ import annotations
 
 import json
+import re
 import time
 from typing import TYPE_CHECKING, Any
 
@@ -20,6 +21,22 @@ if TYPE_CHECKING:
     from aicoder.agent_step_store import AgentStepStore
     from aicoder.coders.base_coder import Coder
     from aicoder.tools.registry import ToolRegistry
+
+
+#: DeepSeek's own markup for a tool call, on a line of its own. The provider
+#: turns it into ``tool_calls``, except where no tools were offered: then the
+#: model's wish to go on arrives as text.
+_LEAKED_CALL = re.compile(r"^[ \t]*<[｜|]+[ \t]*DSML[ \t]*[｜|]+[ \t]*(?:\w*calls|invoke)\b", re.MULTILINE)
+
+
+def _without_leaked_call(content: str | None, tools_offered: bool) -> str | None:
+    """*content* with a tool call written as text replaced by what it means."""
+    found = _LEAKED_CALL.search(content or "")
+    if not found:
+        return content
+    why = ("模型把工具调用写成了文字，调用没有执行。" if tools_offered
+           else "模型调用次数已用完：模型还想继续调用工具，没有给出最终回答。")
+    return f"{content[:found.start()].rstrip()}\n\n（{why}）".lstrip()
 
 
 class FunctionCallingAgentRunner(BaseAgentRunner):
@@ -63,6 +80,8 @@ class FunctionCallingAgentRunner(BaseAgentRunner):
         self._record_model_call(iteration)
 
         truncated = is_cut_off(self._last_finish_reason)
+        if not raw_tool_calls:
+            content = _without_leaked_call(content, tools_offered=tools is not None)
 
         # Parse response
         parser_events = self._parser.parse_response(content, raw_tool_calls)

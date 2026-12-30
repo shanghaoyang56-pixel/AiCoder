@@ -108,3 +108,14 @@ def get_context_budget_for_mode(mode: str) -> ContextBudget:
         focused_file_tokens=mp.focused_file_tokens,
         tool_trace_tokens=mp.tool_trace_tokens,
     )
+
+
+def tool_output_budget(mode: str, max_input_tokens: int) -> int:
+    """How much of a run's input its tool outputs may take: half the model's
+    window, and never less than the mode's own figure.
+
+    The fixed figure alone (8000 in act) held three or four pieces of source.
+    A task that needed more files than that lost the first while reading the
+    last, and read them again until its model calls were used up.
+    """
+    return max(get_context_budget_for_mode(mode).tool_trace_tokens, max_input_tokens // 2)
