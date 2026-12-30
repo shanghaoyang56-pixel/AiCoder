@@ -262,8 +262,15 @@ def apply_retention_to_events(
 # ---------------------------------------------------------------------------
 
 #: How much of an output survives a tier, as (head, tail) characters.
-#: MUST_KEEP keeps everything (None).
+#: MUST_KEEP keeps everything (None).  Enough to see what the output was and
+#: whether it is worth reading again; the event log has its own, shorter limits.
 _TIER_CHARS: dict[RetentionTier, tuple[int, int] | None] = {
+    RetentionTier.MUST_KEEP: None,
+    RetentionTier.SUMMARIZE_ONLY: (1500, 500),
+    RetentionTier.TRIM_AGGRESSIVELY: (450, 150),
+}
+#: The same where that is still too much: better a stub than a dropped round.
+_TIGHT_TIER_CHARS: dict[RetentionTier, tuple[int, int] | None] = {
     RetentionTier.MUST_KEEP: None,
     RetentionTier.SUMMARIZE_ONLY: (_DEFAULT_SUMMARIZE_MAX_CHARS - _DEFAULT_TRIM_MAX_CHARS,
                                    _DEFAULT_TRIM_MAX_CHARS),
@@ -275,9 +282,9 @@ _TIER_CHARS: dict[RetentionTier, tuple[int, int] | None] = {
 KEY_FILE_RELEVANCE = 0.5
 
 
-def output_allowance(tier: RetentionTier) -> int | None:
+def output_allowance(tier: RetentionTier, tight: bool = False) -> int | None:
     """Characters of an output that survive *tier* (None: the whole output)."""
-    chars = _TIER_CHARS.get(tier)
+    chars = (_TIGHT_TIER_CHARS if tight else _TIER_CHARS).get(tier)
     return None if chars is None else sum(chars)
 
 
