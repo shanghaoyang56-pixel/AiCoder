@@ -8,6 +8,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+**A change to a Maven project's configuration could not be verified**
+
+- No check applied to the files under `src/main/resources` and
+  `src/test/resources`, so a run that edited `application.yml` always ended
+  `unverified / no_applicable_check`. They now need `mvn test`, like `.java`. Files
+  with a check of their own (`.js`, `.py`) keep it; configuration elsewhere still
+  has none
+- A change to `pom.xml` alone needed `mvn test`, but nothing ever started it: the
+  run ended `unverified / evidence_missing`
+
 **An optional check could stop a run**
 
 - After three failed rounds of a check that is not required, such as lint, the

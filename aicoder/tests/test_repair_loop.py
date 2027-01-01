@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import json
 import shutil
+import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 from unittest.mock import patch
@@ -310,6 +311,38 @@ class TestRepairLoopOnPytest:
         }]
         [evidence] = [c for c in result.checks if c["task_id"] == "test_subset"]
         assert evidence["preexisting"] == ["test_calc.test_export_format"] and evidence["failures"]
+
+
+class TestMavenConfigurationChange:
+    """``mvn`` is replaced by a process that fails when the changed file says
+    "broken"; the rest is real."""
+
+    def run_edit(self, tmp_path, monkeypatch, path: str, content: str):
+        from aicoder.verification import planner
+
+        h.init_git(tmp_path, {"pom.xml": "<project/>\n",
+                              "src/main/resources/application.yml": "page-size: 10\n"})
+        jdk = tmp_path.parent / f"{tmp_path.name}-jdk"     # only looked for, never started
+        (jdk / "bin").mkdir(parents=True)
+        touch(jdk, "bin/java", "")
+        monkeypatch.setenv("JAVA_HOME", str(jdk))
+        monkeypatch.setattr(planner, "maven_command", lambda _root: [
+            sys.executable, "-c", f"import sys; sys.exit('broken' in open({path!r}).read())"])
+        coder = h.make_coder(tmp_path, ["Edit." + h.writes({path: content}), "Done.", "Done."],
+                             confirm=[True] * 8, approval=h.ALL_COMMANDS)
+        return coder, h.run(coder, "change the configuration")
+
+    @pytest.mark.parametrize("path", ["src/main/resources/application.yml", "pom.xml"])
+    def test_passing_tests_verify_it(self, tmp_path, monkeypatch, path):
+        coder, result = self.run_edit(tmp_path, monkeypatch, path, "changed\n")
+        assert (result.status, result.finish_reason) == ("succeeded", "checks_passed"), result.reason
+        [tests] = results_of(coder, "project_tests")
+        assert tests["status"] == "passed" and list(tests["files"]) == [path]
+        assert len(events_of(coder, "baseline_result")) == 1
+
+    def test_failing_tests_do_not(self, tmp_path, monkeypatch):
+        _, result = self.run_edit(tmp_path, monkeypatch, "src/main/resources/application.yml", "broken\n")
+        assert (result.status, result.finish_reason) == ("failed", "checks_failed"), result.reason
 
 
 # ---------------------------------------------------------------------------
