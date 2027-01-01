@@ -19,7 +19,8 @@ def decide_recovery_action(
     2. User rejection → halt (respect user choice)
     3. Required-task violation with halt_on_required_violation → halt
     4. Retryable error within budget → retry
-    5. Retryable error over budget → halt
+    5. Retryable error over budget → halt; a check that is not required
+       cannot fail the run, so it does not end it either (``action="none"``)
     6. Non-retryable error → fallback (try alternative approach)
 
     W3: a test that was already failing BEFORE the run is not retried —
@@ -69,7 +70,16 @@ def decide_recovery_action(
             next_hint=policy.cooldown_hint,
         )
 
-    # 4. Retryable error over budget — escalate to halt
+    # 4a. An optional check informs the model; it never stops the run
+    if error_type == "verification_failed" and not context.is_required:
+        return RecoveryDecision(
+            action="none",
+            reason=f"The optional check '{context.task_id}' still fails after "
+                   f"{context.retry_count} attempts; the run goes on.",
+            next_hint="",
+        )
+
+    # 4b. Retryable error over budget — escalate to halt
     if policy.is_retryable(error_type):
         return RecoveryDecision(
             action="halt",

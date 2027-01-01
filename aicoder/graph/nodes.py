@@ -1698,9 +1698,11 @@ def _run_checks(state: AgentGraphState, observations: list[dict], stage: str) ->
         for vr in round_.results:
             if vr.status != "failed":
                 continue
+            # rounds that failed only on what was there before were no attempt
             earlier = sum(
                 1 for rd in state.get("verification_results", [])
                 if any(r.get("task_id") == vr.task_id and r.get("status") == "failed"
+                       and not preexisting_only(r)
                        for r in rd.get("results", []))
             )
             ctx = RecoveryContext(
@@ -2274,10 +2276,12 @@ def summarize_node(state: AgentGraphState) -> dict[str, Any]:
     """
     messages = state.get("messages", [])
     final = ""
-    for msg in reversed(messages):
-        if msg.get("role") == "assistant" and msg.get("content"):
-            final = without_decline_marker(msg["content"])
-            break
+    replies = [m for m in messages if m.get("role") == "assistant"]
+    # A run stopped after a round of tool calls has no answer: what the model
+    # wrote next to the calls was a remark on its way.
+    stopped_midway = bool(replies) and bool(replies[-1].get("tool_calls"))
+    if not stopped_midway:
+        final = next((without_decline_marker(m["content"]) for m in reversed(replies) if m.get("content")), "")
 
     coder = _get_coder(state)
     verdict = dict(state.get("completion") or {})
@@ -2288,6 +2292,8 @@ def summarize_node(state: AgentGraphState) -> dict[str, Any]:
         verdict["status"] = status
         verdict.setdefault("finish_reason", "not_terminal")
         verdict.setdefault("reason", "运行结束时没有完成判定。")
+    if stopped_midway:
+        final = f"（运行在模型给出最终回答之前停止。{verdict.get('reason') or ''}）"
     result = _run_result(state, coder, verdict, final, status)
 
     if coder:

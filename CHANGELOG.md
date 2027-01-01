@@ -8,6 +8,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+**An optional check could stop a run**
+
+- After three failed rounds of a check that is not required, such as lint, the
+  next new problem ended the run, with problems that were there before the run
+  counted as attempts. An optional check now only informs the model; old
+  problems are no attempt for a required one either
+- A run stopped between two tool calls says so and why, instead of passing off
+  the model's last remark as its answer
+
 **A run on a large project lost the source it had just read**
 
 - Tool outputs may now take half the model's window instead of a fixed 8000
