@@ -23,6 +23,8 @@ import sys
 from pathlib import Path
 from unittest.mock import patch
 
+import pytest
+
 from aicoder.approval import ApprovalController, AutoApprovalSettings
 from aicoder.permission_service import evaluate_command
 from aicoder.process_tree import run_tree
@@ -30,6 +32,7 @@ from aicoder.shell_policy import RiskLevel, assess_argv
 from aicoder.tools.result import file_digest
 from aicoder.verification import report
 from aicoder.verification.planner import plan_verification_tasks, unplaced_changes
+from aicoder.verification.policy import VerificationPolicy
 from aicoder.verification.project import (
     ALL_DEFAULT_REQUIRED_CHECKS,
     DEFAULT_REQUIRED_CHECKS,
@@ -94,6 +97,14 @@ class TestProjectBoundaries:
                              "tsconfig.json": "node", "pom.xml": "maven"}.items():
             assert kind_of(f"some/dir/{marker}") == kind
         assert kind_of("README.md") == "" and kind_of("a/b.txt") == ""
+
+    def test_maven_resources_belong_to_the_maven_project(self):
+        for path in ("src/main/resources/application.yml", "svc/src/test/resources/data/orders.json",
+                     "src\\main\\resources\\messages.properties", "src/main/resources/banner.txt"):
+            assert kind_of(path) == "maven", path
+        assert kind_of("src/main/resources/static/app.js") == "node", "a file with a check of its own keeps it"
+        for path in ("application.yml", "deploy/application.yml", "src/main/resources.yml", "resources/a.yml"):
+            assert kind_of(path) == "", path
 
     def test_nearest_marker_wins(self, tmp_path):
         touch(tmp_path, "pyproject.toml")
@@ -248,6 +259,25 @@ class TestPlannerPerProject:
         assert tests.timeout_ms >= 300_000, "a first build may download a lot"
         assert tests.argv[0] == ("mvnw.cmd" if os.name == "nt" else "sh")
         assert tests.argv[-1] == "test" and "-Duser.language=en" in tests.argv
+
+    @pytest.mark.parametrize("name", ["pom.xml", "src/main/resources/application.yml",
+                                      "src/test/resources/orders.json"])
+    def test_maven_configuration_alone_plans_the_projects_tests(self, tmp_path, name):
+        w3_workspace(tmp_path)
+        path = f"examples/order-service/{name}"
+        touch(tmp_path, path, "<project/>\n")
+        versions = versions_of(tmp_path, [path])
+
+        assert plan_verification_tasks([path], root=str(tmp_path), file_versions=versions) == []
+        [tests] = plan_verification_tasks([path], root=str(tmp_path), file_versions=versions, stage="final")
+        assert (tests.task_id, tests.required, tests.files) == ("project_tests", True, versions)
+        assert tests.project == "examples/order-service"
+
+    def test_a_policy_without_java_is_not_triggered_by_maven_configuration(self, tmp_path):
+        w3_workspace(tmp_path)
+        policy = VerificationPolicy(file_trigger_patterns=frozenset({".py"}))
+        assert plan_verification_tasks(["examples/order-service/pom.xml"], root=str(tmp_path),
+                                       policy=policy, stage="final") == []
 
     def test_without_a_wrapper_maven_comes_from_path(self, tmp_path):
         w3_workspace(tmp_path)

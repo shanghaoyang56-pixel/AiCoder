@@ -14,7 +14,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from .project import TRIGGER_SUFFIXES
+from .project import TRIGGER_SUFFIXES, triggers_verification
 from .types import VerificationLevel, VerificationTask
 
 # ---------------------------------------------------------------------------
@@ -158,8 +158,7 @@ def select_verification_tasks(
     # Check file triggers — skip if no matching files
     if changed_files is not None and policy.file_trigger_patterns:
         has_trigger = any(
-            any(f.endswith(ext) for ext in policy.file_trigger_patterns)
-            for f in changed_files
+            triggers_verification(f, policy.file_trigger_patterns) for f in changed_files
         )
         if not has_trigger and not extra_tasks:
             return []

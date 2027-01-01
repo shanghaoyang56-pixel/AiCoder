@@ -98,7 +98,7 @@ flowchart TD
 | 必需检查失败，还有修复轮 | `running`（提醒模型去修） |
 | 要求改动但还没有改动，还有提醒次数 | `running` |
 | 缺少证据、证据失效、变更范围未知 | `unverified` |
-| 改动的代码、配置或未知类型文件没有任何适用的必需检查（例如 `.go`） | `unverified / no_applicable_check` |
+| 改动的代码、配置或未知类型文件没有任何适用的必需检查（例如 `.go`、Maven 资源目录以外的 `.yaml`） | `unverified / no_applicable_check` |
 | 检查通过，但运行改动了原有的测试（改断言、删测试、加 skip、改 `conftest.py` 等；只新增测试不算），且启动时没有 `--allow-test-changes` | `unverified / tests_changed` |
 | 必需检查仍失败且超过修复上限，或“同一错误、工作区没变” | `failed / checks_failed` |
 | 要求的改动始终没有发生 | `failed / requirement_unmet` |
@@ -128,6 +128,7 @@ flowchart LR
     RES --> J["完成判定器"]
 ```
 
+- Maven 项目的 `pom.xml`，以及 `src/main/resources`、`src/test/resources` 下的文件（如 `application.yml`），和 `.java` 一样要通过 `mvn test`。例外是自有检查的文件（如 `.js`、`.py`），仍按自己的后缀检查。测试没有读到的配置项，`mvn test` 通过也证明不了它是对的。其他位置的配置文件仍没有适用的检查。
 - 支持的项目：Python（根目录的 `pyproject.toml`）、当前的 TUI（Node 项目）、单模块 Maven。Gradle、多模块 Maven、仓库自定义脚本不在范围内。
 - 一个工作区里有几个项目时，改动所在的那个项目的检查在它自己的目录里跑，别处的不跑：在仓库根同时改一个 `.py` 和一个 `.tsx`，得到根目录的一次语法检查和 `aicoder-tui/` 里的一次 typecheck，两个结果互不代言。
 - 失败是结构化的：哪个测试、在哪一行、什么消息，外加一个用来识别“同一个失败”的签名。修复循环最多两轮，同一失败且工作区没变就提前停。

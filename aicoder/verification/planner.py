@@ -57,6 +57,7 @@ from .project import (
     group_changes,
     kind_of,
     maven_command,
+    triggers_verification,
 )
 from ..python_env import python_with
 from .types import VerificationTask
@@ -118,8 +119,7 @@ def plan_verification_tasks(
     # Extension trigger gate (same semantics as select_verification_tasks)
     if changed_files is not None and policy.file_trigger_patterns:
         has_trigger = any(
-            any(f.endswith(ext) for ext in policy.file_trigger_patterns)
-            for f in changed_files
+            triggers_verification(f, policy.file_trigger_patterns) for f in changed_files
         )
         if not has_trigger:
             return []

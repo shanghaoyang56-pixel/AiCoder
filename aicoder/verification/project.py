@@ -28,7 +28,7 @@ from __future__ import annotations
 
 import os
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -41,7 +41,7 @@ SUFFIX_KIND: dict[str, str] = {
     **{suffix: NODE for suffix in (".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs")},
 }
 
-#: Files that trigger verification at all.
+#: Suffixes that trigger verification (see :func:`triggers_verification`).
 TRIGGER_SUFFIXES: tuple[str, ...] = tuple(SUFFIX_KIND)
 
 #: The files that mark a project root, per kind, in order of precedence within
@@ -54,6 +54,11 @@ MARKERS: dict[str, tuple[str, ...]] = {
 _MARKER_KIND: dict[str, str] = {
     marker: kind for kind, markers in MARKERS.items() for marker in markers
 }
+
+#: What a Maven build puts on the classpath, whatever its type: ``mvn test``
+#: runs with it, so that is its check (``application.yml``, a template, a
+#: message bundle).  A file whose name already says its kind keeps that kind.
+_MAVEN_RESOURCE = re.compile(r"(^|/)src/(main|test)/resources/")
 
 #: The checks a project of each kind must pass when the task declares none.
 #: Every one of them speaks only about its own kind's files (see
@@ -93,9 +98,20 @@ def check_applies(check_id: str, path: str) -> bool:
 
 
 def kind_of(path: str) -> str:
-    """Project kind of *path* by its suffix — ``""`` for files we know no check for."""
-    name = path.replace("\\", "/").rsplit("/", 1)[-1]
-    return _MARKER_KIND.get(name) or SUFFIX_KIND.get(os.path.splitext(name)[1].lower(), "")
+    """Project kind of *path* by its name, else by its place in a Maven
+    source tree — ``""`` for files we know no check for."""
+    path = path.replace("\\", "/")
+    name = path.rsplit("/", 1)[-1]
+    kind = _MARKER_KIND.get(name) or SUFFIX_KIND.get(os.path.splitext(name)[1].lower(), "")
+    return kind or (MAVEN if _MAVEN_RESOURCE.search(path) else "")
+
+
+def triggers_verification(path: str, patterns: Collection[str]) -> bool:
+    """Does a change to *path* start verification under the suffix *patterns*?
+
+    The build file and the resources of a Maven project have no suffix of
+    their own; they trigger wherever ``.java`` does."""
+    return path.endswith(tuple(patterns)) or (".java" in patterns and kind_of(path) == MAVEN)
 
 
 #: Prose: there is nothing in it a check could verify.
