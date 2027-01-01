@@ -8,6 +8,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+**A model chosen from the `/model` list could not be called**
+
+- The list offers names without a provider, such as `deepseek-v4-pro`, and the
+  next message failed with "LLM Provider NOT provided". DeepSeek, Claude and
+  Gemini names now get their provider when the model is called
+
 **An optional check could stop a run**
 
 - After three failed rounds of a check that is not required, such as lint, the

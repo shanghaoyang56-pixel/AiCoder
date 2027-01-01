@@ -90,6 +90,9 @@ _BUILTIN_MODELS: dict[str, dict[str, Any]] = {
 }
 
 MACHO_BACKEND_MAP = {"machao-flash": "deepseek/deepseek-flash", "machao-pro": "deepseek/deepseek-v4-pro"}
+#: litellm picks the provider from a "provider/" prefix, and does not know most of
+#: these families without one. The model list offers the short names.
+_PROVIDER_BY_FAMILY = {"deepseek-": "deepseek/", "claude-": "anthropic/", "gemini-": "gemini/"}
 #: No longer served by DeepSeek (since 2026-07-24). Still known, for whoever
 #: reaches them through another provider, but not offered in the model picker.
 RETIRED_MODELS = frozenset({"deepseek-chat", "deepseek-coder", "deepseek-reasoner"})
@@ -282,7 +285,14 @@ class Model:
 
     @property
     def backend_model(self):
-        return MACHO_BACKEND_MAP.get(self.name, self.name)
+        """The name litellm is called with: always one it can find a provider for,
+        where the name tells which provider that is."""
+        if self.name in MACHO_BACKEND_MAP:
+            return MACHO_BACKEND_MAP[self.name]
+        for family, provider in _PROVIDER_BY_FAMILY.items():
+            if self.name.lower().startswith(family):
+                return provider + self.name
+        return self.name
 
     @property
     def max_input_tokens(self):
