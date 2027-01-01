@@ -112,6 +112,27 @@ class TestModel:
         m = Model("gpt-4o")
         assert m.backend_model == "gpt-4o"
 
+    def test_a_name_from_the_model_list_reaches_its_provider(self):
+        """The picker offers names without a provider; litellm refused those."""
+        from aicoder.llm import litellm
+        from aicoder.models import list_model_names
+
+        expected = {"deepseek": "deepseek", "machao": "deepseek", "claude": "anthropic", "gemini": "gemini"}
+        seen = set()
+        for name in list_model_names():
+            family = name.split("-", 1)[0]
+            if family in expected:
+                provider = litellm.get_llm_provider(Model(name).backend_model)[1]
+                assert provider == expected[family], name
+                seen.add(family)
+        assert seen == set(expected)
+        assert Model("deepseek-v4-pro").backend_model == "deepseek/deepseek-v4-pro"
+        assert Model("deepseek-v4-pro").name == "deepseek-v4-pro"  # what the TUI marks as current
+
+    def test_a_name_with_a_provider_is_left_alone(self):
+        for name in ("deepseek/deepseek-v4-pro", "openrouter/deepseek-chat", "anthropic/claude-3-haiku"):
+            assert Model(name).backend_model == name
+
     def test_capabilities_populated(self):
         m = Model("gpt-4o")
         assert isinstance(m.capabilities, ModelCapabilities)
