@@ -2,6 +2,7 @@
 import pytest
 
 from aicoder.context.policies import get_context_budget_for_mode, tool_output_budget
+from aicoder.harness.budget import RunBudget
 from aicoder.runners.function_calling_agent_runner import _without_leaked_call
 from aicoder.tests import run_harness as h
 
@@ -53,3 +54,16 @@ def test_a_run_that_ends_on_such_a_call_says_so(tmp_path, monkeypatch):
     result = h.run(coder, "look around", expect_change=False)
 
     assert "DSML" not in result.final_response and "没有执行" in result.final_response
+
+
+def test_a_remark_next_to_a_call_is_not_the_answer(tmp_path, monkeypatch):
+    (tmp_path / "a.py").write_text("x = 1\n", encoding="utf-8")
+    coder = h.make_coder(tmp_path, [])
+    call = [("read_file", {"path": "a.py"})]
+    h.use_function_calling(coder, monkeypatch, [("Now the helper.", call), ("And the other.", call)])
+
+    result = h.run(coder, "look around", expect_change=False, budget=RunBudget(max_model_calls=2))
+
+    assert result.status == "budget_exhausted"
+    assert "And the other" not in result.final_response and "之前停止" in result.final_response
+    assert result.reason in result.final_response

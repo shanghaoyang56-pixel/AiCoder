@@ -125,6 +125,28 @@ def test_an_edit_next_to_an_old_problem_is_not_sent_back(project):
     assert "FRESH" in notice and "OLD" not in notice
 
 
+def test_lint_informs_the_model_and_never_stops_the_run(project):
+    baselines, rounds = {}, []
+    nodes._take_lint_baseline(project.state, "calc.py", baselines)
+    for n in range(6):
+        project.state["verification_results"] = rounds
+        result, notice = change(project, f"x = {n}  # OLD\ny = {n}  # FRESH\n", baselines)
+        rounds = result["verification_results"]
+        assert "FRESH" in notice, "the model still hears of it"
+        assert not result.get("halt_requested") and nodes.route_after_verify(result) == "continue"
+
+
+def test_old_problems_are_no_attempt(project):
+    baselines, rounds = {}, []
+    nodes._take_lint_baseline(project.state, "calc.py", baselines)
+    for n in range(4):
+        project.state["verification_results"] = rounds
+        rounds = change(project, f"x = {n}  # OLD\n", baselines)[0]["verification_results"]
+    project.state["verification_results"] = rounds
+    result, _ = change(project, "x = 9  # OLD\ny = 1  # FRESH\n", baselines)
+    assert "Attempt 1/3" in result["round_decisions"][0]["reason"]
+
+
 def test_the_baseline_is_taken_once_and_before_the_first_write_only(project):
     baselines = {}
     nodes._take_lint_baseline(project.state, "calc.py", baselines)

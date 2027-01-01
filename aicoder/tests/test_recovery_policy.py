@@ -106,6 +106,12 @@ class TestDecideHalt:
         assert decision.action == "halt"
         assert "exhausted" in decision.reason
 
+    def test_only_a_required_check_halts(self):
+        def action(required):
+            return decide_recovery_action(RecoveryContext(
+                error_type="verification_failed", task_id="lint", retry_count=3, is_required=required)).action
+        assert (action(True), action(False)) == ("halt", "none")
+
     def test_permission_denied_halt(self):
         ctx = RecoveryContext(error_type="permission_denied", retry_count=0)
         decision = decide_recovery_action(ctx)
